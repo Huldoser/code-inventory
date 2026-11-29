@@ -1,0 +1,110 @@
+{
+  "snapshotId": "8bd2ce9c39c425ba3eaf13d8df667abf253ab6ca0694b49aa870520b98fbe804",
+  "entries": [
+    "consumer.test.js"
+  ],
+  "completeness": "partial",
+  "diagnostics": [
+    {
+      "code": "TS2345",
+      "message": "Argument of type 'string' is not assignable to parameter of type 'number'.",
+      "location": {
+        "file": "consumer.test.js",
+        "start": 106,
+        "end": 124,
+        "line": 6,
+        "column": 11
+      }
+    },
+    {
+      "code": "unresolved-call",
+      "message": "Call target cannot be tied to a concrete project declaration.",
+      "location": {
+        "file": "consumer.test.js",
+        "start": 127,
+        "end": 139,
+        "line": 7,
+        "column": 1
+      }
+    }
+  ],
+  "reached": [
+    {
+      "id": "module:consumer.test.js",
+      "via": null
+    },
+    {
+      "id": "codec.js:0:function",
+      "via": {
+        "from": "module:consumer.test.js",
+        "kind": "call",
+        "location": {
+          "file": "consumer.test.js",
+          "start": 46,
+          "end": 58,
+          "line": 4,
+          "column": 1
+        }
+      }
+    },
+    {
+      "id": "module:index.js",
+      "via": {
+        "from": "module:consumer.test.js",
+        "kind": "import",
+        "location": {
+          "file": "consumer.test.js",
+          "start": 31,
+          "end": 43,
+          "line": 2,
+          "column": 19
+        }
+      }
+    },
+    {
+      "id": "module:codec.js",
+      "via": {
+        "from": "module:index.js",
+        "kind": "import",
+        "location": {
+          "file": "index.js",
+          "start": 23,
+          "end": 35,
+          "line": 1,
+          "column": 24
+        }
+      }
+    }
+  ],
+  "declarations": [
+    {
+      "id": "codec.js:0:function",
+      "name": "encode",
+      "location": {
+        "file": "codec.js",
+        "start": 0,
+        "end": 57,
+        "line": 1,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "codec.js:59:function",
+      "name": "hidden",
+      "location": {
+        "file": "codec.js",
+        "start": 59,
+        "end": 92,
+        "line": 5,
+        "column": 1
+      },
+      "status": "no-known-path"
+    }
+  ],
+  "limitations": [
+    "Paths follow resolved direct calls, construction and source module edges. Conditional code can contribute a path.",
+    "Callbacks, external API consumers, framework dispatch, class initialization and computed imports can hide paths.",
+    "No known path is relative to the selected entries and supported edges. Runtime execution is unknown."
+  ]
+}

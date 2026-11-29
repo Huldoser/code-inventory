@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "snapshotId": "8bd2ce9c39c425ba3eaf13d8df667abf253ab6ca0694b49aa870520b98fbe804",
+  "completeness": "partial",
+  "diagnostics": [
+    {
+      "code": "TS2345",
+      "message": "Argument of type 'string' is not assignable to parameter of type 'number'.",
+      "location": {
+        "file": "consumer.test.js",
+        "start": 106,
+        "end": 124,
+        "line": 6,
+        "column": 11
+      }
+    },
+    {
+      "code": "unresolved-call",
+      "message": "Call target cannot be tied to a concrete project declaration.",
+      "location": {
+        "file": "consumer.test.js",
+        "start": 127,
+        "end": 139,
+        "line": 7,
+        "column": 1
+      }
+    }
+  ],
+  "usage": {
+    "symbol": {
+      "id": "codec.js:0:function",
+      "name": "encode",
+      "kind": "function",
+      "location": {
+        "file": "codec.js",
+        "start": 0,
+        "end": 57,
+        "line": 1,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "codec.js#encode"
+      ]
+    },
+    "references": [
+      {
+        "targetId": "codec.js:0:function",
+        "kind": "call",
+        "location": {
+          "file": "consumer.test.js",
+          "start": 46,
+          "end": 58,
+          "line": 4,
+          "column": 1
+        },
+        "callerId": null,
+        "scope": "test"
+      },
+      {
+        "targetId": "codec.js:0:function",
+        "kind": "read",
+        "location": {
+          "file": "consumer.test.js",
+          "start": 88,
+          "end": 94,
+          "line": 5,
+          "column": 25
+        },
+        "callerId": null,
+        "scope": "test"
+      },
+      {
+        "targetId": "codec.js:0:function",
+        "kind": "call",
+        "location": {
+          "file": "consumer.test.js",
+          "start": 96,
+          "end": 105,
+          "line": 6,
+          "column": 1
+        },
+        "callerId": null,
+        "scope": "test"
+      }
+    ],
+    "counts": {
+      "references": 3,
+      "directCallSites": 2,
+      "constructorSites": 0,
+      "distinctCallers": 1,
+      "production": 0,
+      "test": 3,
+      "tooling": 0
+    }
+  }
+}

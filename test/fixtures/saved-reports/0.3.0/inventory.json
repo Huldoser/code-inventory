@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "analyzer": {
+    "name": "code-inventory",
+    "version": "0.3.0",
+    "compilerVersion": "6.0.3"
+  },
+  "snapshotId": "fe7c885ad3283c3930c7a2d86b7171cfd79b6e421c726b969922e762036fcb42",
+  "config": {
+    "path": null,
+    "hash": null,
+    "entries": [],
+    "projects": [],
+    "inputs": []
+  },
+  "completeness": "complete",
+  "files": [
+    {
+      "path": "app/status/route.ts",
+      "hash": "470b5028e0d99a33ed961efad911dd61ea208566e5c36ece41a0dbfda680a933",
+      "status": "analyzed",
+      "reason": null
+    }
+  ],
+  "symbols": [
+    {
+      "id": "app/status/route.ts:0:function",
+      "name": "GET",
+      "kind": "function",
+      "location": {
+        "file": "app/status/route.ts",
+        "start": 0,
+        "end": 48,
+        "line": 1,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "app/status/route.ts#GET"
+      ]
+    },
+    {
+      "id": "app/status/route.ts:50:function",
+      "name": "statusText",
+      "kind": "function",
+      "location": {
+        "file": "app/status/route.ts",
+        "start": 50,
+        "end": 93,
+        "line": 5,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": []
+    },
+    {
+      "id": "app/status/route.ts:95:function",
+      "name": "POST",
+      "kind": "function",
+      "location": {
+        "file": "app/status/route.ts",
+        "start": 95,
+        "end": 142,
+        "line": 9,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "app/status/route.ts#POST"
+      ]
+    }
+  ],
+  "references": [
+    {
+      "targetId": "app/status/route.ts:50:function",
+      "kind": "call",
+      "location": {
+        "file": "app/status/route.ts",
+        "start": 33,
+        "end": 43,
+        "line": 2,
+        "column": 10
+      },
+      "callerId": "app/status/route.ts:0:function",
+      "scope": "production"
+    }
+  ],
+  "modules": [],
+  "exports": [
+    {
+      "file": "app/status/route.ts",
+      "name": "GET",
+      "targetId": "app/status/route.ts:0:function"
+    },
+    {
+      "file": "app/status/route.ts",
+      "name": "POST",
+      "targetId": "app/status/route.ts:95:function"
+    }
+  ],
+  "diagnostics": [],
+  "limitations": [
+    "References describe source occurrences, not execution counts or reachability.",
+    "Public exports may have consumers outside the scanned root.",
+    "Reflection, framework conventions, mutable aliases and runtime dispatch may hide usages.",
+    "Default discovery omits dependency/build directories and does not follow symlinks.",
+    "Each source file is counted in one project context; configuration-dependent alternatives may differ.",
+    "Symbol IDs are snapshot-local and may change when source locations change."
+  ]
+}

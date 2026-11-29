@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "snapshotId": "fe7c885ad3283c3930c7a2d86b7171cfd79b6e421c726b969922e762036fcb42",
+  "completeness": "complete",
+  "diagnostics": [],
+  "usage": {
+    "symbol": {
+      "id": "app/status/route.ts:50:function",
+      "name": "statusText",
+      "kind": "function",
+      "location": {
+        "file": "app/status/route.ts",
+        "start": 50,
+        "end": 93,
+        "line": 5,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": []
+    },
+    "references": [
+      {
+        "targetId": "app/status/route.ts:50:function",
+        "kind": "call",
+        "location": {
+          "file": "app/status/route.ts",
+          "start": 33,
+          "end": 43,
+          "line": 2,
+          "column": 10
+        },
+        "callerId": "app/status/route.ts:0:function",
+        "scope": "production"
+      }
+    ],
+    "counts": {
+      "references": 1,
+      "directCallSites": 1,
+      "constructorSites": 0,
+      "distinctCallers": 1,
+      "production": 1,
+      "test": 0,
+      "tooling": 0
+    }
+  }
+}
