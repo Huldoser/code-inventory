@@ -1,0 +1,72 @@
+{
+  "snapshotId": "fe7c885ad3283c3930c7a2d86b7171cfd79b6e421c726b969922e762036fcb42",
+  "entries": [],
+  "entrySymbols": [
+    "app/status/route.ts:0:function"
+  ],
+  "completeness": "complete",
+  "diagnostics": [],
+  "reached": [
+    {
+      "id": "app/status/route.ts:0:function",
+      "via": null
+    },
+    {
+      "id": "app/status/route.ts:50:function",
+      "via": {
+        "from": "app/status/route.ts:0:function",
+        "kind": "call",
+        "location": {
+          "file": "app/status/route.ts",
+          "start": 33,
+          "end": 43,
+          "line": 2,
+          "column": 10
+        }
+      }
+    }
+  ],
+  "declarations": [
+    {
+      "id": "app/status/route.ts:0:function",
+      "name": "GET",
+      "location": {
+        "file": "app/status/route.ts",
+        "start": 0,
+        "end": 48,
+        "line": 1,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "app/status/route.ts:50:function",
+      "name": "statusText",
+      "location": {
+        "file": "app/status/route.ts",
+        "start": 50,
+        "end": 93,
+        "line": 5,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "app/status/route.ts:95:function",
+      "name": "POST",
+      "location": {
+        "file": "app/status/route.ts",
+        "start": 95,
+        "end": 142,
+        "line": 9,
+        "column": 1
+      },
+      "status": "no-known-path"
+    }
+  ],
+  "limitations": [
+    "Paths follow resolved direct calls, construction and source module edges. Conditional code can contribute a path.",
+    "Callbacks, external API consumers, framework dispatch, class initialization and computed imports can hide paths.",
+    "No known path is relative to the selected entries and supported edges. Runtime execution is unknown."
+  ]
+}
