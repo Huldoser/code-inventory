@@ -14,6 +14,30 @@ function git(directory: string, ...args: string[]): string {
   });
 }
 
+type DiffNote =
+  | { kind: 'removed-lines' | 'outside-declaration'; file: string; first: number; last: number }
+  | { kind: 'deleted-file' | 'no-hunks'; file: string }
+  | { kind: 'outside-scan'; file: string; reason: string };
+
+function noteText(note: DiffNote): string {
+  switch (note.kind) {
+    case 'deleted-file':
+      return 'Deleted file: ' + note.file;
+    case 'no-hunks':
+      return 'No text hunks: ' + note.file;
+    case 'outside-scan':
+      return 'Outside scan: ' + note.file + ' (' + note.reason + ')';
+    case 'removed-lines':
+    case 'outside-declaration':
+      return (
+        (note.kind === 'removed-lines' ? 'Removed base lines: ' : 'Outside a declaration: ') +
+        note.file +
+        ':' +
+        range(note.first, note.last)
+      );
+  }
+}
+
 function range(first: number, last: number): string {
   return first === last ? String(first) : `${first}-${last}`;
 }
@@ -36,7 +60,7 @@ function mapHunks(
   source: string,
   declarations: CodeSymbol[],
   changed: Set<CodeSymbol>,
-  notes: string[],
+  notes: DiffNote[],
 ): void {
   const starts = [0];
   for (const newline of source.matchAll(/\n/g)) starts.push(newline.index + 1);
@@ -50,7 +74,7 @@ function mapHunks(
     const oldCount = Number(hunk[2] ?? 1);
     const first = Number(hunk[3]);
     const count = Number(hunk[4] ?? 1);
-    if (oldCount) notes.push(`Removed base lines: ${file}:${range(oldStart, oldStart + oldCount - 1)}`);
+    if (oldCount) notes.push({ kind: 'removed-lines', file, first: oldStart, last: oldStart + oldCount - 1 });
     let outsideStart: number | undefined;
     // A pure deletion has a zero-width position between two surviving lines.
     for (let line = first; line < first + Math.max(1, count); line++) {
@@ -67,12 +91,12 @@ function mapHunks(
       }
       if (count && !active.length) outsideStart ??= line;
       if (outsideStart !== undefined && (active.length || line === first + count - 1)) {
-        notes.push(`Outside a declaration: ${file}:${range(outsideStart, active.length ? line - 1 : line)}`);
+        notes.push({ kind: 'outside-declaration', file, first: outsideStart, last: active.length ? line - 1 : line });
         outsideStart = undefined;
       }
     }
   }
-  if (!hunks) notes.push(`No text hunks: ${file}`);
+  if (!hunks) notes.push({ kind: 'no-hunks', file });
 }
 
 function groupBy<T, K>(items: T[], keyOf: (item: T) => K): Map<K, T[]> {
@@ -105,8 +129,33 @@ function referenceGroups(references: Reference[], byId: Map<string, CodeSymbol>)
   return Array.from(groups.values(), ({ label, sites }) => `  ${label}: ${sites.join(', ')}`);
 }
 
+function testPaths(target: string, byTarget: Map<string, Reference[]>) {
+  const queue = [target];
+  const towardTarget = new Map<string, Reference>();
+  const tests = new Map<string, Reference[]>();
+  for (let index = 0; index < queue.length; index++) {
+    for (const ref of byTarget.get(queue[index]!) ?? []) {
+      if (ref.kind !== 'call' && ref.kind !== 'construct') continue;
+      if (ref.scope === 'test' && !tests.has(ref.location.file)) {
+        const path = [ref];
+        let step = towardTarget.get(ref.targetId);
+        while (step) {
+          path.push(step);
+          step = towardTarget.get(step.targetId);
+        }
+        tests.set(ref.location.file, path);
+      }
+      if (ref.callerId && ref.callerId !== target && !towardTarget.has(ref.callerId)) {
+        towardTarget.set(ref.callerId, ref);
+        queue.push(ref.callerId);
+      }
+    }
+  }
+  return Array.from(tests, ([file, path]) => ({ file, path }));
+}
+
 /** Compare a tree to the tracked working tree, resolving references only in the current inventory. */
-export function changeImpactText(directory: string, base: string, inventory: Inventory): string {
+export function changeImpact(directory: string, base: string, inventory: Inventory) {
   if (!base) throw new Error('Provide a Git revision for --changed-since.');
   const tree = git(directory, 'rev-parse', '--verify', '--end-of-options', base + '^{tree}').trim();
   const diff = ['diff', '--relative', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color'];
@@ -114,18 +163,18 @@ export function changeImpactText(directory: string, base: string, inventory: Inv
   const files = new Map(inventory.files.map((file) => [file.path, file]));
   const symbolsByFile = groupBy(inventory.symbols, (symbol) => symbol.location.file);
   const changed = new Set<CodeSymbol>();
-  const notes: string[] = [];
+  const notes: DiffNote[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const status = fields[i];
     const path = fields[i + 1]!;
     if (!sourceExtension.test(path)) continue;
     if (status === 'D') {
-      notes.push(`Deleted file: ${path}`);
+      notes.push({ kind: 'deleted-file', file: path });
       continue;
     }
     const file = files.get(path);
     if (file?.status !== 'analyzed') {
-      notes.push(`Outside scan: ${path} (${file?.reason ?? 'not inventoried'})`);
+      notes.push({ kind: 'outside-scan', file: path, reason: file?.reason ?? 'not inventoried' });
       continue;
     }
     const patch = git(directory, ...diff, '--unified=0', '--inter-hunk-context=0', tree, '--', path);
@@ -133,20 +182,45 @@ export function changeImpactText(directory: string, base: string, inventory: Inv
     if (source === undefined) throw new Error(`Cannot read changed file: ${path}`);
     mapHunks(patch, path, source, symbolsByFile.get(path) ?? [], changed, notes);
   }
-  const byId = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
   const byTarget = groupBy(inventory.references, (ref) => ref.targetId);
-  const lines = [`Change impact since ${base}`];
-  for (const symbol of changed) {
+  return {
+    schemaVersion: 1 as const,
+    kind: 'change-impact' as const,
+    base,
+    baseTree: tree,
+    snapshotId: inventory.snapshotId,
+    completeness: inventory.completeness,
+    diagnostics: inventory.diagnostics,
+    changes: Array.from(changed, (symbol) => ({
+      symbol,
+      references: byTarget.get(symbol.id) ?? [],
+      tests: testPaths(symbol.id, byTarget),
+    })),
+    notes,
+  };
+}
+
+export function changeImpactText(report: ReturnType<typeof changeImpact>, inventory: Inventory): string {
+  const byId = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
+  const lines = [`Change impact since ${report.base}`];
+  for (const { symbol, references, tests } of report.changes) {
     lines.push('', `${symbol.kind} ${symbol.name} (${symbol.location.file}:${symbol.location.line})`);
     if (symbol.exportedAs.length) lines.push(`  Exports: ${symbol.exportedAs.join(', ')}`);
-    const groups = referenceGroups(byTarget.get(symbol.id) ?? [], byId);
+    const groups = referenceGroups(references, byId);
     lines.push(...(groups.length ? groups : ['  No references found in this scan.']));
+    for (const test of tests) {
+      const path = test.path.map((ref) => {
+        const at = ref.location;
+        return `${at.file}:${at.line}:${at.column} → ${byId.get(ref.targetId)?.name ?? ref.targetId}`;
+      });
+      lines.push('  Candidate test ' + test.file + ': ' + path.join(', '));
+    }
   }
-  if (!changed.size && !notes.length) lines.push('No tracked source changes.');
+  if (!report.changes.length && !report.notes.length) lines.push('No tracked source changes.');
   return [
     ...lines,
-    ...notes,
-    `Analysis: ${inventory.completeness}; ${inventory.diagnostics.length} diagnostics`,
+    ...report.notes.map(noteText),
+    `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
     '',
   ].join('\n');
 }

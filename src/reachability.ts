@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import type { EntryOrigin } from './package-entries.ts';
 import { selectSymbol } from './query.ts';
 import type { CodeSymbol, Inventory, Location, ModuleReference } from './model.ts';
 
@@ -12,6 +13,7 @@ export interface Reachability {
   snapshotId: string;
   entries: string[];
   entrySymbols?: string[];
+  entryOrigins?: EntryOrigin[];
   completeness: Inventory['completeness'];
   diagnostics: Inventory['diagnostics'];
   /** One shortest-path predecessor per reached module or declaration. Roots have no predecessor. */

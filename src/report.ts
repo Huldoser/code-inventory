@@ -100,6 +100,7 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
   const missing = report.declarations.filter((symbol) => symbol.status === 'no-known-path');
   const lines = [
     ...(report.entries.length ? ['Entry files: ' + report.entries.join(', ')] : []),
+    ...(report.entryOrigins ?? []).map((origin) => origin.file + ' from ' + origin.manifest + ' ' + origin.field),
     ...(report.entrySymbols?.length ? ['Assumed invocations: ' + report.entrySymbols.join(', ')] : []),
     report.declarations.length - missing.length + ' reachable declarations, ' + missing.length + ' with no known path',
     'Analysis: ' + report.completeness + '; ' + report.diagnostics.length + ' diagnostics',

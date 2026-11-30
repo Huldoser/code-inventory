@@ -14,4 +14,6 @@ export type {
 export type { ScanOptions } from './projects.ts';
 export { entryPath, reachability } from './reachability.ts';
 export type { Reachability } from './reachability.ts';
-export { packageEntries } from './package-entries.ts';
+export { packageEntries, workspaceEntries } from './package-entries.ts';
+export { changeImpact } from './change-impact.ts';
+export { nextRouteEntries } from './next-routes.ts';

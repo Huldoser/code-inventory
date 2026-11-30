@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import type { Inventory } from './model.ts';
 import { loadProjects } from './projects.ts';
-import { portablePath } from './discovery.ts';
+import { discover, portablePath } from './discovery.ts';
 import { readFileSync } from 'node:fs';
 import { resolve, posix } from 'node:path';
 
@@ -14,6 +14,8 @@ function capture(parts: string[], path: string): string | null {
   const value = path.slice(parts[0]!.length, parts[0]!.length + length);
   return parts.join(value) === path ? value : null;
 }
+
+export type EntryOrigin = { file: string; manifest: string; field: string };
 
 type ExportPattern = { key: string; target: string };
 
@@ -35,7 +37,7 @@ function* expandPatterns(patterns: ExportPattern[], subpaths: string[], candidat
       const subpath = key.replaceAll('*', () => value);
       if (exact.has(subpath)) continue;
       const winner = keys.find(({ parts }) => capture(parts, subpath) !== null);
-      if (winner?.key === key) yield path;
+      if (winner?.key === key) yield { path, key };
     }
     if (!matched)
       throw new Error(
@@ -48,15 +50,52 @@ function* expandPatterns(patterns: ExportPattern[], subpaths: string[], candidat
 
 /** Collect explicit runtime entry files from one package, across its declared conditions. */
 export function packageEntries(directory: string, inventory: Inventory): string[] {
-  const manifest = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf8'));
-  const files = new Set<string>();
+  return [...new Set(manifestEntries(directory, inventory, '', false).map((origin) => origin.file))].sort();
+}
+
+export function workspaceEntries(directory: string, inventory: Inventory): EntryOrigin[] {
+  const root = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf8'));
+  const patterns: unknown = root.workspaces?.packages ?? root.workspaces;
+  if (!Array.isArray(patterns) || !patterns.every((p) => typeof p === 'string')) {
+    throw new Error('Expected an npm workspaces array in package.json.');
+  }
+  const entries = manifestEntries(directory, inventory, '', true);
+  const manifests = discover(directory, (name) => name === 'package.json').map((path) => portablePath(directory, path));
+  for (const manifest of manifests) {
+    if (manifest === 'package.json') continue;
+    const member = posix.dirname(manifest);
+    const selected = patterns.reduce((included: boolean, pattern: string) => {
+      const prefix = pattern.match(/^!*/)?.[0].length ?? 0;
+      const glob = pattern
+        .slice(prefix)
+        .replace(/^\.?\/+/, '')
+        .replace(/\/+$/, '');
+      return posix.matchesGlob(member, glob) ? prefix % 2 === 0 : included;
+    }, false);
+    if (selected) {
+      entries.push(...manifestEntries(directory, inventory, member, true));
+    }
+  }
+  if (!entries.length) throw new Error('No explicit runtime entries found in the selected workspaces.');
+  return entries;
+}
+
+function manifestEntries(directory: string, inventory: Inventory, member: string, allowEmpty: boolean): EntryOrigin[] {
+  const manifestPath = posix.join(member, 'package.json');
+  const manifest = JSON.parse(readFileSync(resolve(directory, manifestPath), 'utf8'));
+  const files = new Map<string, Set<string>>();
+  function remember(path: string, field: string) {
+    const fields = files.get(path) ?? new Set<string>();
+    fields.add(field);
+    files.set(path, fields);
+  }
   const patterns: ExportPattern[] = [];
   const exports = manifest.exports;
   const subpaths =
     exports && typeof exports === 'object' && Object.keys(exports).some((key) => key.startsWith('.'))
       ? Object.keys(exports)
       : [];
-  function add(target: unknown, key = ''): void {
+  function add(target: unknown, field: string, key = ''): void {
     if (
       typeof target !== 'string' ||
       !target ||
@@ -68,9 +107,9 @@ export function packageEntries(directory: string, inventory: Inventory): string[
       throw new Error('Package entry requires an explicit local source path. Use --entry to select it.');
     }
     if (/\.json$|\.d\.[cm]?ts$/.test(target)) return;
-    const path = posix.normalize(target);
+    const path = posix.join(member, target);
     if (path.includes('*')) patterns.push({ key, target: path });
-    else files.add(path);
+    else remember(path, field);
   }
   function collect(target: unknown, key = ''): void {
     if (target === null) return;
@@ -80,21 +119,23 @@ export function packageEntries(directory: string, inventory: Inventory): string[
       for (const [condition, value] of Object.entries(target)) {
         if (condition !== 'types' && !condition.startsWith('types@')) collect(value, key);
       }
-    } else add(target, key);
+    } else add(target, key ? 'exports[' + key + ']' : 'exports', key);
   }
   if (subpaths.length) {
     for (const key of subpaths) collect(exports[key], key);
   } else if ('exports' in manifest) collect(exports);
-  else if ('main' in manifest) add(manifest.main);
-  if (typeof manifest.bin === 'string') add(manifest.bin);
-  else if (manifest.bin) Object.values(manifest.bin).forEach((target) => add(target));
+  else if ('main' in manifest) add(manifest.main, 'main');
+  if (typeof manifest.bin === 'string') add(manifest.bin, 'bin');
+  else if (manifest.bin) Object.entries(manifest.bin).forEach(([name, target]) => add(target, 'bin.' + name));
   const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
   if (!patterns.length) {
+    if (!files.size && allowEmpty) return [];
     if (!files.size) throw new Error('No explicit package entries. Select a source file with --entry.');
-    if ([...files].every((file) => analyzed.has(file))) return [...files].sort();
   }
   const sources = new Map<string, Set<string>>();
-  for (const project of loadProjects(directory, inventory.config.entries).ordered) {
+  for (const project of patterns.length || [...files.keys()].some((file) => !analyzed.has(file))
+    ? loadProjects(directory, inventory.config.entries).ordered
+    : []) {
     if (!project.path || project.options.noEmit || project.options.emitDeclarationOnly) continue;
     const config = { options: project.options, fileNames: [...project.files], errors: [] };
     for (const input of project.files) {
@@ -110,13 +151,14 @@ export function packageEntries(directory: string, inventory: Inventory): string[
     }
   }
   if (patterns.length) {
-    for (const file of expandPatterns(patterns, subpaths, new Set([...analyzed, ...sources.keys()]))) files.add(file);
+    for (const { path, key } of expandPatterns(patterns, subpaths, new Set([...analyzed, ...sources.keys()])))
+      remember(path, 'exports[' + key + ']');
     if (!files.size) throw new Error('No analyzed files are exposed by these package entries.');
   }
-  const roots = new Set<string>();
-  for (const file of files) {
-    if (analyzed.has(file)) roots.add(file);
-    else {
+  const roots: EntryOrigin[] = [];
+  for (const [file, fields] of files) {
+    let source = file;
+    if (!analyzed.has(file)) {
       const candidates = [...(sources.get(file) ?? [])];
       if (candidates.length !== 1)
         throw new Error(
@@ -124,8 +166,9 @@ export function packageEntries(directory: string, inventory: Inventory): string[
             file +
             '. Select the build config with --project or use --entry.',
         );
-      roots.add(candidates[0]!);
+      source = candidates[0]!;
     }
+    for (const field of fields) roots.push({ file: source, manifest: manifestPath, field });
   }
-  return [...roots].sort();
+  return roots;
 }

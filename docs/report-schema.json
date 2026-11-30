@@ -10,6 +10,9 @@
     },
     {
       "$ref": "#/definitions/entryReport"
+    },
+    {
+      "$ref": "#/definitions/impactReport"
     }
   ],
   "definitions": {
@@ -444,7 +447,9 @@
         },
         "entrySymbols": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          }
         },
         "reached": {
           "type": "array",
@@ -505,6 +510,166 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "entryOrigins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "manifest", "field"],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "manifest": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "impactReport": {
+      "type": "object",
+      "required": [
+        "kind",
+        "schemaVersion",
+        "base",
+        "baseTree",
+        "snapshotId",
+        "completeness",
+        "diagnostics",
+        "notes",
+        "changes"
+      ],
+      "properties": {
+        "kind": {
+          "const": "change-impact"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "base": {
+          "type": "string"
+        },
+        "baseTree": {
+          "type": "string"
+        },
+        "snapshotId": {
+          "type": "string"
+        },
+        "completeness": {
+          "enum": ["partial", "complete"]
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/diagnostic"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["kind", "file", "first", "last"],
+                "properties": {
+                  "kind": {
+                    "enum": ["removed-lines", "outside-declaration"]
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "first": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "last": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["kind", "file"],
+                "properties": {
+                  "kind": {
+                    "enum": ["deleted-file", "no-hunks"]
+                  },
+                  "file": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["kind", "file", "reason"],
+                "properties": {
+                  "kind": {
+                    "const": "outside-scan"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["symbol", "references", "tests"],
+            "properties": {
+              "symbol": {
+                "$ref": "#/definitions/symbol"
+              },
+              "references": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/reference"
+                }
+              },
+              "tests": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["file", "path"],
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "array",
+                      "items": {
+                        "allOf": [
+                          {
+                            "$ref": "#/definitions/reference"
+                          },
+                          {
+                            "properties": {
+                              "kind": {
+                                "enum": ["call", "construct"]
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "minItems": 1
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
