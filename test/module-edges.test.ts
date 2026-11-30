@@ -1,0 +1,46 @@
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished } from 'vitest';
+import { reachability, scan } from '../src/index.ts';
+
+function fixture(files: Record<string, string>) {
+  const root = mkdtempSync(join(tmpdir(), 'inventory-edges-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  for (const [file, content] of Object.entries(files)) writeFileSync(join(root, file), content);
+  return root;
+}
+
+it('distinguishes a CommonJS loader from parameter and import bindings named require', () => {
+  const root = fixture({
+    'settings.cjs': 'exports.ready = true;',
+    'loader.cjs': "require('./settings.cjs');",
+    'callback.ts': 'export function custom(name: string) { return name; }',
+    'shadow.ts': "export function call(require: (name: string) => void) { require('./settings.cjs'); }",
+    'alias.ts': "import { custom as require } from './callback'; require('./settings.cjs');",
+  });
+  const inventory = scan(root);
+  expect(inventory.modules.filter((edge) => edge.kind === 'require').map((edge) => edge.location.file)).toEqual([
+    'loader.cjs',
+  ]);
+});
+
+it.each([false, true])('follows inline type imports according to verbatimModuleSyntax=%s', (verbatimModuleSyntax) => {
+  const root = fixture({
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { module: 'esnext', moduleResolution: 'bundler', verbatimModuleSyntax },
+    }),
+    'settings.ts': 'export type Options = {}; export const value = 1;',
+    'entry.ts': "import { type Options } from './settings'; export type Config = Options;",
+    'whole.ts': "import type { Options } from './settings'; export type Config = Options;",
+    'mixed.ts': "import { type Options, value } from './settings'; export const pair: [Options, number] = [{}, value];",
+    'side.ts': "import './settings';",
+  });
+  const inventory = scan(root);
+  const loadsSettings = (entry: string) =>
+    reachability(inventory, [entry]).reached.some((node) => node.id === 'module:settings.ts');
+  expect(loadsSettings('entry.ts')).toBe(verbatimModuleSyntax);
+  expect(loadsSettings('whole.ts')).toBe(false);
+  expect(loadsSettings('mixed.ts')).toBe(true);
+  expect(loadsSettings('side.ts')).toBe(true);
+});

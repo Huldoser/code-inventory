@@ -465,11 +465,39 @@ function analyze(
       });
   }
 
+  function isCommonJsRequire(expression: ts.Expression): boolean {
+    if (!ts.isIdentifier(expression) || expression.text !== 'require') return false;
+    const binding = checker.getSymbolAtLocation(expression);
+    return (
+      !binding?.declarations?.length ||
+      binding.declarations.every(
+        (decl) =>
+          decl.getSourceFile().isDeclarationFile &&
+          ts.isVariableDeclaration(decl) &&
+          !!decl.parent.parent.parent &&
+          (ts.isSourceFile(decl.parent.parent.parent) ||
+            (ts.isModuleBlock(decl.parent.parent.parent) &&
+              !!(decl.parent.parent.parent.parent.flags & ts.NodeFlags.GlobalAugmentation))),
+      )
+    );
+  }
+
   function visit(node: ts.Node, callerId: string | null, callTargetNode?: ts.Node): void {
     const declaration = byNode.get(node);
     if (declaration) callerId = declaration.id;
-    if (ts.isImportDeclaration(node))
-      addModule(node, node.moduleSpecifier, 'import', callerId, node.importClause?.isTypeOnly ?? false);
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      const bindings = clause?.namedBindings;
+      const erased =
+        clause?.isTypeOnly ||
+        (!options.verbatimModuleSyntax &&
+          !clause?.name &&
+          bindings &&
+          ts.isNamedImports(bindings) &&
+          bindings.elements.length > 0 &&
+          bindings.elements.every((item) => item.isTypeOnly));
+      addModule(node, node.moduleSpecifier, 'import', callerId, Boolean(erased));
+    }
     if (ts.isExportDeclaration(node) && node.moduleSpecifier)
       addModule(node, node.moduleSpecifier, 'export', callerId, node.isTypeOnly);
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
@@ -479,7 +507,7 @@ function analyze(
       const expression = unwrap(node.expression);
       if (expression.kind === ts.SyntaxKind.ImportKeyword)
         addModule(node, node.arguments?.[0], 'dynamic-import', callerId);
-      else if (ts.isIdentifier(expression) && expression.text === 'require' && !resolveExpression(expression)) {
+      else if (isCommonJsRequire(expression)) {
         addModule(node, node.arguments?.[0], 'require', callerId);
       } else {
         const target = resolveExpression(expression);
