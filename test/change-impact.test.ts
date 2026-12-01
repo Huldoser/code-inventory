@@ -1,3 +1,4 @@
+import Ajv from 'ajv';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -82,4 +83,36 @@ it('keeps the enclosing function when a changed line also contains a callback', 
   const result = run(base);
   expect(result.stdout).toContain('function outer (nested.ts:1)');
   expect(result.stdout).toContain('call nested.ts:2:1');
+});
+
+it('traces a shortest test path through a recursive wrapper and excludes reads and unrelated callers', () => {
+  const { directory, git, run } = repository();
+  writeFileSync(join(directory, 'leaf.ts'), 'export function leaf(){return 1;}\nexport function other(){return 0;}\n');
+  writeFileSync(
+    join(directory, 'wrapper.ts'),
+    "import {leaf} from './leaf'; export function wrap(n:number):number{return n ? wrap(n-1) : leaf();}",
+  );
+  writeFileSync(join(directory, 'indirect.test.ts'), "import {wrap} from './wrapper'; wrap(1);");
+  writeFileSync(join(directory, 'other.test.ts'), "import {leaf,other} from './leaf'; void leaf; other();");
+  git('add', '--', 'package');
+  const base = git('write-tree');
+  writeFileSync(join(directory, 'leaf.ts'), 'export function leaf(){return 2;}\nexport function other(){return 0;}\n');
+  const result = run(base, '--format', 'json');
+  expect(result.status).toBe(0);
+  const report = JSON.parse(result.stdout);
+  const validate = new Ajv().compile(
+    JSON.parse(readFileSync(new URL('../docs/report-schema.json', import.meta.url), 'utf8')),
+  );
+  expect(validate(report), JSON.stringify(validate.errors)).toBe(true);
+  expect(report.changes).toHaveLength(1);
+  expect(report.changes[0].tests).toHaveLength(1);
+  expect(report.changes[0].tests[0]).toMatchObject({
+    file: 'indirect.test.ts',
+    path: [{ location: { file: 'indirect.test.ts' } }, { location: { file: 'wrapper.ts' } }],
+  });
+  expect(run(base).stdout).toContain('Candidate test indirect.test.ts');
+  writeFileSync(join(directory, 'broken.ts'), "import './missing';");
+  const partial = run(base, '--format', 'json', '--strict');
+  expect(partial.status).toBe(2);
+  expect(JSON.parse(partial.stdout).diagnostics.length).toBeGreaterThan(0);
 });

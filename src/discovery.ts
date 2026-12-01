@@ -7,13 +7,13 @@ const excludedDirectories = new Set(['node_modules', '.git', 'dist', 'build', 'c
 export const sourceExtension = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 
 /** Return sorted source paths without following symlinks or traversing build/dependency folders. */
-export function discover(root: string): string[] {
+export function discover(root: string, matches = (name: string) => sourceExtension.test(name)): string[] {
   const files: string[] = [];
   function walk(directory: string): void {
     for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => compare(a.name, b.name))) {
       const path = resolve(directory, entry.name);
       if (entry.isDirectory() && !excludedDirectories.has(entry.name)) walk(path);
-      else if (entry.isFile() && sourceExtension.test(entry.name)) files.push(path);
+      else if (entry.isFile() && matches(entry.name)) files.push(path);
     }
   }
   walk(root);

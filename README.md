@@ -39,7 +39,10 @@ The lines that follow identify each reference by file, line, column, kind, and s
 
 In a Git checkout, run `npx code-inventory . --changed-since main` to see the declarations touched by tracked
 source changes, their exports, and references grouped by caller or test file. Deleted files and removed base lines
-appear separately. The query uses the current checkout, including staged and unstaged edits.
+appear separately. Add `--format json` to consume one shortest call path per candidate test and changed declaration. The query uses the current checkout, including staged and unstaged edits.
+
+Use `--workspace-entries` to trace npm workspace packages and identify which manifest selected each file.
+Use `--next-routes` at a Next.js app root to trace exported HTTP handlers.
 
 For convention-based entry points, use a quoted pattern such as `--entry-glob 'src/routes/**/+page.ts'`. Combine it with `--package-entries` to include a package’s public entry files.
 

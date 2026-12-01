@@ -1,9 +1,19 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { writeFileSync } from 'node:fs';
-import { packageEntries, reachability, scan, markdown, summary, usages, usageText } from './index.ts';
+import {
+  workspaceEntries,
+  nextRouteEntries,
+  packageEntries,
+  reachability,
+  scan,
+  markdown,
+  summary,
+  usages,
+  usageText,
+} from './index.ts';
 
-import { changeImpactText } from './change-impact.ts';
+import { changeImpact, changeImpactText } from './change-impact.ts';
 import { reachabilityText } from './report.ts';
 
 /** Run a read-only scan; output files must be new paths to avoid overwriting user work. */
@@ -11,6 +21,8 @@ function main(): void {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
+      'workspace-entries': { type: 'boolean' },
+      'next-routes': { type: 'boolean' },
       'package-entries': { type: 'boolean' },
       'entry-glob': { type: 'string', multiple: true },
       'entry-symbol': { type: 'string', multiple: true },
@@ -30,19 +42,25 @@ function main(): void {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--package-entries] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
+      'Usage: code-inventory [directory] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--package-entries] [--workspace-entries] [--next-routes] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
     );
     return;
   }
   if (positionals.length > 1) throw new Error('Provide at most one directory.');
   if (!['summary', 'json', 'markdown'].includes(values.format)) throw new Error(`Unknown format: ${values.format}`);
   const directory = positionals[0] ?? '.';
-  const entryQuery = values.entry || values['entry-glob'] || values['entry-symbol'] || values['package-entries'];
+  const entryQuery =
+    values.entry ||
+    values['entry-glob'] ||
+    values['entry-symbol'] ||
+    values['package-entries'] ||
+    values['workspace-entries'] ||
+    values['next-routes'];
   if (values.symbol && entryQuery) throw new Error('Select either entry points or --symbol.');
   if (values.symbol && values.format === 'markdown') throw new Error('--symbol supports summary and json formats.');
   const base = values['changed-since'];
-  if (base !== undefined && (entryQuery || values.symbol !== undefined || values.format !== 'summary'))
-    throw new Error('--changed-since is a standalone summary query.');
+  if (base !== undefined && (entryQuery || values.symbol !== undefined || values.format === 'markdown'))
+    throw new Error('--changed-since is summary and json formats as a standalone query.');
   const inventory = scan(directory, {
     projects: values.project ?? [],
     exclude: values.exclude ?? [],
@@ -50,18 +68,24 @@ function main(): void {
   });
   let output: string;
   if (base !== undefined) {
-    output = changeImpactText(directory, base, inventory);
+    const report = changeImpact(directory, base, inventory);
+    output = values.format === 'json' ? JSON.stringify(report, null, 2) + '\n' : changeImpactText(report, inventory);
   } else {
+    const origins = values['workspace-entries'] ? workspaceEntries(directory, inventory) : [];
+    const routes = values['next-routes'] ? nextRouteEntries(inventory) : { files: [], symbols: [] };
     const entries = [
+      ...origins.map((origin) => origin.file),
+      ...routes.files,
       ...(values.entry ?? []),
       ...(values['package-entries'] ? packageEntries(directory, inventory) : []),
     ];
     const paths = entryQuery
       ? reachability(inventory, entries, {
           entryGlobs: values['entry-glob'] ?? [],
-          entrySymbols: values['entry-symbol'] ?? [],
+          entrySymbols: [...(values['entry-symbol'] ?? []), ...routes.symbols],
         })
       : null;
+    if (paths && origins.length) paths.entryOrigins = origins;
     const selected = values.symbol ? usages(inventory, values.symbol) : null;
     output =
       values.format === 'json'

@@ -68,7 +68,21 @@
             declarations, including an enclosing declaration when the line also contains its own code. Reads include
             callback arguments. Test references identify source sites and do not establish runtime coverage. Removed
             lines use base coordinates. Deleted files and the old side of renames have no current declaration to query.
-            Use this option on its own with summary output.
+            Each candidate test has one shortest chain of resolved calls or constructions to the changed declaration.
+            Paths start at a site in a test file. An unexecuted helper in a test file may supply such a site. Use
+            summary or JSON output. The JSON report has kind <code>change-impact</code>, schemaVersion 1, baseTree,
+            snapshotId, diagnostics, changes and diff notes. Within each change, tests[].path lists located references
+            from the test toward the declaration.
+          </dd>
+          <dt><code>--workspace-entries</code></dt>
+          <dd>
+            Read the root and member manifests matched by the root npm workspaces array. Each entry origin lists the
+            manifest, field and analyzed file. Use --project for any required compiler output mapping.
+          </dd>
+          <dt><code>--next-routes</code></dt>
+          <dd>
+            Select route.js and route.ts files under app or src/app in the scan root, excluding private folders. Model
+            both module initialization and invocation of exported HTTP methods identified in each route file.
           </dd>
           <dt><code>--package-entries</code></dt>
           <dd>
@@ -210,16 +224,19 @@
         <p>
           The package root exports scan, usages, findings, reachability, packageEntries and entryPath. scan reads a
           directory synchronously. The other queries operate on its inventory or reachability report, except
-          packageEntries(directory, inventory), which also reads the matching manifest and build configuration. Pass its
-          result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest path, including
-          the selected file or invocation root and target, or null for an unreached ID. Select the ID with usages. Each
-          non-root node carries the edge kind and source location. summary, usageText and markdown render display text.
+          packageEntries(directory, inventory), which also reads the matching manifest and build configuration.
+          workspaceEntries(directory, inventory) returns manifest origins. nextRouteEntries(inventory) returns route
+          files and handler IDs. changeImpact(directory, base, inventory) queries Git against the current matching scan
+          and returns the structured change report. Pass the packageEntries result to reachability. entryPath(report,
+          symbolId) returns the ordered nodes of one shortest path, including the selected file or invocation root and
+          target, or null for an unreached ID. Select the ID with usages. Each non-root node carries the edge kind and
+          source location. summary, usageText and markdown render display text.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>
           Use <code>--format json</code> for scripts. The packaged <a href="report-schema.json">JSON Schema</a> lists
           the required properties, types, allowed values and nullable fields for each report. Summary, Markdown,
-          diagnostic messages and limitation text are for display. <code>--changed-since</code> produces a text summary.
+          diagnostic messages and limitation text are for display.
         </p>
         <dl>
           <dt>Full inventory</dt>
