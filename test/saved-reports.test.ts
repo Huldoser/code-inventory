@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import Ajv from 'ajv';
+import { Ajv } from 'ajv';
 import { expect, it } from 'vitest';
 import { reachability, usages, type Inventory } from '../src/index.ts';
 
@@ -7,7 +7,7 @@ function readJson(path: string) {
   return JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 }
 
-const validate = new Ajv().compile(readJson('../docs/report-schema.json'));
+const validate = new Ajv({ strictTypes: false }).compile(readJson('../docs/report-schema.json'));
 
 it.each([
   { version: '0.2.1', fixture: 'typed-js', symbol: 'encode', entries: ['consumer.test.js'], entrySymbols: [] },

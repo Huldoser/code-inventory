@@ -1,4 +1,4 @@
-import Ajv from 'ajv';
+import { Ajv } from 'ajv';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -100,7 +100,7 @@ it('traces a shortest test path through a recursive wrapper and excludes reads a
   const result = run(base, '--format', 'json');
   expect(result.status).toBe(0);
   const report = JSON.parse(result.stdout);
-  const validate = new Ajv().compile(
+  const validate = new Ajv({ strictTypes: false }).compile(
     JSON.parse(readFileSync(new URL('../docs/report-schema.json', import.meta.url), 'utf8')),
   );
   expect(validate(report), JSON.stringify(validate.errors)).toBe(true);
