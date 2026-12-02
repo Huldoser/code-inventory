@@ -115,20 +115,6 @@ function main(): void {
   if (values.strict && inventory.completeness === 'partial') process.exitCode = 2;
 }
 
-/**
- * Glob options use `path.matchesGlob`, which is stable from Node.js 22.20 and 24.8. Older supported versions print a
- * warning that it is experimental the first time it runs; keep the CLI's output free of that one warning.
- */
-function hideGlobExperimentalWarning(): void {
-  const emitWarning = process.emitWarning.bind(process) as (warning: string | Error, ...rest: unknown[]) => void;
-  process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
-    const message = typeof warning === 'string' ? warning : warning.message;
-    if (message.startsWith('glob is an experimental feature')) return;
-    emitWarning(warning, ...rest);
-  }) as typeof process.emitWarning;
-}
-
-hideGlobExperimentalWarning();
 try {
   main();
 } catch (error) {

@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { globMatcher } from './globs.ts';
 import type { EntryOrigin } from './package-entries.ts';
 import { selectSymbol } from './query.ts';
 import type { CodeSymbol, Inventory, Location, ModuleReference } from './model.ts';
@@ -33,8 +34,7 @@ export function reachability(
   const selected = new Set(files.map((file) => posix.normalize(file)));
   const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
   for (const glob of options.entryGlobs ?? []) {
-    const pattern = glob.replace(/^\.\//, '');
-    const matches = [...analyzed].filter((file) => posix.matchesGlob(file, pattern));
+    const matches = [...analyzed].filter(globMatcher([glob]));
     if (!matches.length) throw new Error('No analyzed entry files match: ' + glob);
     for (const file of matches) selected.add(file);
   }

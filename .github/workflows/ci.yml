@@ -91,7 +91,8 @@ jobs:
           npx code-inventory . --symbol normalize --format json --exclude 'node_modules/**' > usage.json 2> stderr.txt
           if [ -s stderr.txt ]; then cat stderr.txt; exit 1; fi
           node -e "const r = require('./usage.json'); process.exit(r.completeness === 'complete' && r.usage.counts.directCallSites === 1 ? 0 : 1)"
-          node --input-type=module -e "import { scan, usages } from 'code-inventory'; const n = usages(scan('.'), 'normalize').counts.directCallSites; if (n !== 1) process.exit(1); console.log(n)"
+          node --input-type=module -e "import { scan, usages } from 'code-inventory'; const n = usages(scan('.', { exclude: ['node_modules/**'], scopes: { test: ['**/*.test.ts'] } }), 'normalize').counts.directCallSites; if (n !== 1) process.exit(1); console.log(n)" 2> stderr.txt
+          if [ -s stderr.txt ]; then cat stderr.txt; exit 1; fi
 
   # actionlint checks the workflow syntax and the shell in each step; zizmor checks them for security problems.
   workflows:

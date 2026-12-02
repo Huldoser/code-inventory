@@ -3,7 +3,8 @@
 | Package                                            | License    | Source                                                                                   |
 | -------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------- |
 | @typescript/typescript6; its typescript dependency | Apache-2.0 | https://github.com/microsoft/TypeScript                                                  |
-| @types/node                                        | MIT        | https://github.com/DefinitelyTyped/DefinitelyTyped                                       |
+| picomatch                                          | MIT        | https://github.com/micromatch/picomatch                                                  |
+| @types/node, @types/picomatch                      | MIT        | https://github.com/DefinitelyTyped/DefinitelyTyped                                       |
 | undici-types (Node type dependency)                | MIT        | https://github.com/nodejs/undici                                                         |
 | vitest and its workspace packages                  | MIT        | https://github.com/vitest-dev/vitest                                                     |
 | prettier                                           | MIT        | https://github.com/prettier/prettier                                                     |
@@ -11,6 +12,9 @@
 
 The lockfile records exact versions, integrity hashes and licenses for transitive dependencies. Installation uses
 `--ignore-scripts`. The optional macOS-only fsevents package declares an install script and is not installed on Linux.
+
+The runtime dependencies are the compiler and picomatch 4.0.7, which matches glob options and has no dependencies of
+its own.
 
 The compiler dependency is an npm alias to `@typescript/typescript6@6.0.2`, as documented by Microsoft for tooling that
 requires the compiler API. That package resolves `typescript@6.0.3` internally.

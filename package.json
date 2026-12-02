@@ -49,10 +49,12 @@
     "check": "npm run typecheck && npm run build && npm run lint && npm test && npm run format:check"
   },
   "dependencies": {
+    "picomatch": "4.0.7",
     "typescript": "npm:@typescript/typescript6@6.0.2"
   },
   "devDependencies": {
     "@types/node": "22.12.0",
+    "@types/picomatch": "4.0.3",
     "ajv": "8.20.0",
     "eslint": "10.16.0",
     "prettier": "3.10.1",
