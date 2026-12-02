@@ -82,4 +82,6 @@ osv-scanner scan source --offline -L package-lock.json
 
 The project check type-checks source and tests, builds the CLI and library, runs ESLint and Vitest, and checks formatting. CI also validates its workflows with actionlint and zizmor.
 
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the layout, changesets and releases. Changes in each version are listed in [CHANGELOG.md](CHANGELOG.md). Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes.
+
 [MIT license](LICENSE) · [Dependency licenses](THIRD_PARTY.md)

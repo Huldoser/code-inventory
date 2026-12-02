@@ -1,0 +1,50 @@
+name: The scan reports something wrong
+description: A reference, call, caller, entry path or changed declaration is missing, extra or in the wrong place.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        A small project that shows the problem is the most useful part of a report. Rename what you can't share, but
+        keep the imports, exports and calls that lead to the wrong result.
+  - type: textarea
+    id: source
+    attributes:
+      label: Source files
+      description: >-
+        The smallest set of files that shows the problem, each with its path, and the tsconfig.json or package.json
+        that the scan reads, if it matters.
+      render: ts
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The command you ran, or the library call and its options.
+      placeholder: npx code-inventory . --symbol normalize --format json
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What the scan reports
+      description: The part of the output that is wrong, and any diagnostics the scan printed.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: The reference, call or path you expected, and why, for example the line that calls the declaration.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Of code-inventory and Node.js.
+      placeholder: code-inventory 0.4.0, Node.js 26
+    validations:
+      required: true
