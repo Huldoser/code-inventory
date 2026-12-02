@@ -9,6 +9,7 @@
 | vitest and its workspace packages                  | MIT        | https://github.com/vitest-dev/vitest                                                     |
 | prettier                                           | MIT        | https://github.com/prettier/prettier                                                     |
 | eslint and typescript-eslint                       | MIT        | https://github.com/eslint/eslint; https://github.com/typescript-eslint/typescript-eslint |
+| @changesets/cli and @changesets/changelog-github   | MIT        | https://github.com/changesets/changesets                                                 |
 
 The lockfile records exact versions, integrity hashes and licenses for transitive dependencies. Installation uses
 `--ignore-scripts`. The optional macOS-only fsevents package declares an install script and is not installed on Linux.
