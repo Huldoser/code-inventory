@@ -1,7 +1,8 @@
 import ts from 'typescript';
 import { existsSync } from 'node:fs';
-import { dirname, posix, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { compare, hashFile, portablePath, scopeOf } from './discovery.ts';
+import { globMatcher } from './globs.ts';
 import type { Scope } from './model.ts';
 
 export interface ScanOptions {
@@ -18,13 +19,15 @@ export interface Project {
 }
 
 export function fileRules(options: ScanOptions) {
-  const matches = (file: string, patterns: readonly string[] = []) =>
-    patterns.some((pattern) => posix.matchesGlob(file, pattern));
+  const excluded = globMatcher(options.exclude ?? []);
+  const scopes = (['test', 'tooling', 'production'] as const).map(
+    (scope) => [scope, globMatcher(options.scopes?.[scope] ?? [])] as const,
+  );
   return {
-    excluded: (file: string) => matches(file, options.exclude),
+    excluded,
     scope(file: string): Scope {
-      for (const scope of ['test', 'tooling', 'production'] as const) {
-        if (matches(file, options.scopes?.[scope])) return scope;
+      for (const [scope, matches] of scopes) {
+        if (matches(file)) return scope;
       }
       return scopeOf(file);
     },

@@ -43,7 +43,11 @@
         <pre><code>node dist/cli.js [directory] [options]</code></pre>
         <p>
           The directory defaults to the current working directory. Quote globs so the scanner receives the pattern
-          directly.
+          directly. Globs match slash-separated paths relative to the scan root, case-sensitively on every platform.
+          <code>*</code> and <code>**</code> skip dot files and folders unless the pattern names them, as in
+          <code>.config/**</code>. Braces such as <code>{a,b}</code>, extglobs such as <code>@(a|b)</code> and character
+          classes work; other parentheses are literal, so <code>'app/(marketing)/**'</code> selects a Next.js route
+          group.
         </p>
         <dl>
           <dt><code>--project config</code></dt>
@@ -76,8 +80,10 @@
           </dd>
           <dt><code>--workspace-entries</code></dt>
           <dd>
-            Read the root and member manifests matched by the root npm workspaces array. Each entry origin lists the
-            manifest, field and analyzed file. Use --project for any required compiler output mapping.
+            Read the root and member manifests matched by the root npm workspaces array, selecting member folders as npm
+            does: <code>*</code> and <code>**</code> skip dot folders unless a pattern names them, and a pattern
+            starting with <code>!</code> excludes the folders it matches. Each entry origin lists the manifest, field
+            and analyzed file. Use --project for any required compiler output mapping.
           </dd>
           <dt><code>--next-routes</code></dt>
           <dd>

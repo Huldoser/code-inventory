@@ -33,8 +33,8 @@ Notes for coding agents working in this repository. People should read CONTRIBUT
   exit code 2. Don't throw for them; errors are for invalid options and inputs the scan can't use at all.
 - Relative imports in `src/` end in `.ts`; the build rewrites them. Type-only imports use `import type`.
 - `no-console` is on; the CLI writes with `process.stdout.write`.
-- The only runtime dependency is the TypeScript 6 compiler under the `typescript` alias. Every dependency is pinned to
-  an exact version. Ask before adding one, and list it in `THIRD_PARTY.md`.
+- The runtime dependencies are the TypeScript 6 compiler under the `typescript` alias and `picomatch`, which matches
+  glob options. Every dependency is pinned to an exact version. Ask before adding one, and list it in `THIRD_PARTY.md`.
 - A change users can see updates `README.md` and the matching page in `docs/` in the same pull request.
 - Changesets: a change that affects users carries one (`npx changeset`). Breaking changes are `minor` before 1.0;
   never `major`.

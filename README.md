@@ -4,14 +4,14 @@ Find where JavaScript and TypeScript declarations are used. The CLI and library 
 
 ## Run your first scan
 
-In a JavaScript or TypeScript project with Node.js 26 or newer:
+In a JavaScript or TypeScript project with Node.js 22.12 or newer:
 
 ```sh
 npm install --save-dev code-inventory
 npx code-inventory .
 ```
 
-For a checkout of this repository, use the fixture to check how calls are counted. CI uses the version in [.node-version](.node-version).
+For a checkout of this repository, use the fixture to check how calls are counted. Development and CI use the version in [.node-version](.node-version); CI also tests Node.js 22.12.0 and the latest 22, 24 and 26.
 
 ```sh
 npm ci --ignore-scripts --no-audit

@@ -32,6 +32,68 @@ jobs:
       - run: npm run check
       - run: npm pack --dry-run --ignore-scripts
 
+  # The supported Node.js lines. The checks job above uses the development version in .node-version.
+  test:
+    name: Test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+    env:
+      NODE_OPTIONS: --max-old-space-size=2048
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --fund=false
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+  oldest-node:
+    name: Tests and packed CLI on Node 22.12.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_OPTIONS: --max-old-space-size=2048
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # ESLint needs a newer Node.js, so the package is installed, built and packed with the development version.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --fund=false
+      - run: npm run build
+      - run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.12.0
+          package-manager-cache: false
+      - run: npm test
+      # The package under test is installed from its tarball, as a user installs it, so no lockfile applies.
+      - name: Use the packed CLI and library
+        working-directory: ${{ runner.temp }}
+        run: | # zizmor: ignore[adhoc-packages]
+          mkdir app && cd app
+          npm init --yes > /dev/null
+          npm install --no-audit --no-fund --ignore-scripts ../code-inventory-*.tgz
+          printf 'export function normalize(value: string) {\n  return value.trim();\n}\n' > text.ts
+          printf "import { normalize } from './text';\nnormalize(' order ');\n" > app.ts
+          npx code-inventory . --symbol normalize --format json --exclude 'node_modules/**' > usage.json 2> stderr.txt
+          if [ -s stderr.txt ]; then cat stderr.txt; exit 1; fi
+          node -e "const r = require('./usage.json'); process.exit(r.completeness === 'complete' && r.usage.counts.directCallSites === 1 ? 0 : 1)"
+          node --input-type=module -e "import { scan, usages } from 'code-inventory'; const n = usages(scan('.', { exclude: ['node_modules/**'], scopes: { test: ['**/*.test.ts'] } }), 'normalize').counts.directCallSites; if (n !== 1) process.exit(1); console.log(n)" 2> stderr.txt
+          if [ -s stderr.txt ]; then cat stderr.txt; exit 1; fi
+
   # actionlint checks the workflow syntax and the shell in each step; zizmor checks them for security problems.
   workflows:
     runs-on: ubuntu-latest
@@ -62,7 +124,7 @@ jobs:
   # in `needs`.
   ci:
     if: always()
-    needs: [workflows, checks]
+    needs: [workflows, checks, test, oldest-node]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

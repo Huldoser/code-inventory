@@ -4,6 +4,7 @@ import { loadProjects } from './projects.ts';
 import { discover, portablePath } from './discovery.ts';
 import { readFileSync } from 'node:fs';
 import { resolve, posix } from 'node:path';
+import picomatch from 'picomatch/posix.js';
 
 /** Node substitutes the same nonempty subpath for every star in a target, including across directories. */
 function capture(parts: string[], path: string): string | null {
@@ -61,23 +62,47 @@ export function workspaceEntries(directory: string, inventory: Inventory): Entry
   }
   const entries = manifestEntries(directory, inventory, '', true);
   const manifests = discover(directory, (name) => name === 'package.json').map((path) => portablePath(directory, path));
+  const selected = workspaceMatcher(patterns);
   for (const manifest of manifests) {
     if (manifest === 'package.json') continue;
     const member = posix.dirname(manifest);
-    const selected = patterns.reduce((included: boolean, pattern: string) => {
-      const prefix = pattern.match(/^!*/)?.[0].length ?? 0;
-      const glob = pattern
-        .slice(prefix)
-        .replace(/^\.?\/+/, '')
-        .replace(/\/+$/, '');
-      return posix.matchesGlob(member, glob) ? prefix % 2 === 0 : included;
-    }, false);
-    if (selected) {
+    if (selected(member)) {
       entries.push(...manifestEntries(directory, inventory, member, true));
     }
   }
   if (!entries.length) throw new Error('No explicit runtime entries found in the selected workspaces.');
   return entries;
+}
+
+/**
+ * Select workspace folders as npm does (@npmcli/map-workspaces). A pattern with an odd number of leading `!` excludes
+ * the folders it matches, including dot folders. An including pattern cancels the exclusions listed before it that
+ * match the pattern itself. Including patterns match folders, and their `*` and `**` skip dot folders unless the
+ * pattern names them.
+ */
+function workspaceMatcher(patterns: readonly string[]): (member: string) => boolean {
+  let excluded: string[] = [];
+  let included: string[] = [];
+  for (const entry of patterns) {
+    const bangs = entry.length - entry.replace(/^!+/, '').length;
+    const pattern = entry.slice(bangs).replace(/^\.?\/+/, '');
+    if (!pattern) continue;
+    if (bangs % 2 === 1) excluded.push(pattern);
+    else {
+      excluded = excluded.filter((exclusion) => !picomatch(exclusion, { posix: true })(pattern));
+      included.push(pattern);
+    }
+  }
+  for (const exclusion of excluded) {
+    included = included.filter((pattern) => !picomatch(exclusion, { posix: true })(pattern));
+  }
+  if (!included.length) return () => false;
+  const include = picomatch(
+    included.map((pattern) => pattern.replaceAll('\\', '/').replace(/\/+$/, '')),
+    { posix: true },
+  );
+  const exclude = excluded.length ? picomatch(excluded, { dot: true, posix: true }) : () => false;
+  return (member) => include(member) && !exclude(member) && !exclude(member + '/');
 }
 
 function manifestEntries(directory: string, inventory: Inventory, member: string, allowEmpty: boolean): EntryOrigin[] {
