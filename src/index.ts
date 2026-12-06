@@ -13,7 +13,7 @@ export type {
 } from './model.ts';
 export type { ScanOptions } from './projects.ts';
 export { entryPath, reachability } from './reachability.ts';
-export type { Reachability } from './reachability.ts';
+export type { Reachability, IndirectReference } from './reachability.ts';
 export { packageEntries, workspaceEntries } from './package-entries.ts';
 export { changeImpact, changeImpactMarkdown } from './change-impact.ts';
 export type { ChangeImpact } from './change-impact.ts';

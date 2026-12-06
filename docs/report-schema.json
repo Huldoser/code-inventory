@@ -449,7 +449,7 @@
                   "type": "string"
                 },
                 "kind": {
-                  "enum": ["import", "export", "dynamic-import", "require", "call", "construct", "jsx"]
+                  "enum": ["import", "export", "dynamic-import", "require", "call", "construct", "jsx", "read"]
                 },
                 "location": {
                   "$ref": "#/definitions/location"
@@ -475,6 +475,36 @@
         },
         "field": {
           "type": "string"
+        }
+      }
+    },
+    "indirectReference": {
+      "type": "object",
+      "required": ["id", "name", "location", "references"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/definitions/location"
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "location"],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "location": {
+                "$ref": "#/definitions/location"
+              }
+            }
+          }
         }
       }
     },
@@ -531,6 +561,12 @@
                 "enum": ["reachable", "no-known-path"]
               }
             }
+          }
+        },
+        "indirectlyReferenced": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/indirectReference"
           }
         },
         "limitations": {

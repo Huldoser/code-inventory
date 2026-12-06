@@ -95,6 +95,7 @@ function main(): void {
       'next-routes': { type: 'boolean' },
       'package-entries': { type: 'boolean' },
       'entry-exports': { type: 'boolean' },
+      'include-reads': { type: 'boolean' },
       'entry-glob': { type: 'string', multiple: true },
       'entry-symbol': { type: 'string', multiple: true },
       entry: { type: 'string', multiple: true },
@@ -117,7 +118,7 @@ function main(): void {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
+      'Usage: code-inventory [directory] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
     );
     return;
   }
@@ -142,6 +143,7 @@ function main(): void {
   if (
     values.diff !== undefined &&
     (entryQuery ||
+      values['include-reads'] ||
       values.symbol !== undefined ||
       values.path !== undefined ||
       callGraphQuery ||
@@ -149,13 +151,16 @@ function main(): void {
       base !== undefined)
   ) {
     throw new Error(
-      '--diff cannot be combined with entry options, --symbol, --path, --callers, --callees, --depth, or --changed-since.',
+      '--diff cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, or --changed-since.',
     );
   }
   if (values.path !== undefined && values.symbol !== undefined) {
     throw new Error('Select either --path or --symbol.');
   }
   if (values.symbol !== undefined && entryQuery) throw new Error('Select either entry points or --symbol.');
+  if (values.symbol !== undefined && values['include-reads']) {
+    throw new Error('--include-reads cannot be combined with --symbol.');
+  }
   if (values.symbol !== undefined && values.format === 'markdown') {
     throw new Error('--symbol supports summary and json formats.');
   }
@@ -177,20 +182,30 @@ function main(): void {
   }
   if (
     callGraphQuery &&
-    (entryQuery || values.symbol !== undefined || values.path !== undefined || base !== undefined)
+    (entryQuery ||
+      values['include-reads'] ||
+      values.symbol !== undefined ||
+      values.path !== undefined ||
+      base !== undefined)
   ) {
     throw new Error(
-      '--callers and --callees cannot be combined with entry options, --symbol, --path, or --changed-since.',
+      '--callers and --callees cannot be combined with entry options, --include-reads, --symbol, --path, or --changed-since.',
     );
   }
   if (callGraphQuery && values.format === 'markdown') {
     throw new Error('--callers and --callees support summary and json formats.');
   }
-  if (base !== undefined && (entryQuery || values.symbol !== undefined || values.path !== undefined)) {
-    throw new Error('--changed-since cannot be combined with entry options, --symbol, or --path.');
+  if (
+    base !== undefined &&
+    (entryQuery || values['include-reads'] || values.symbol !== undefined || values.path !== undefined)
+  ) {
+    throw new Error('--changed-since cannot be combined with entry options, --include-reads, --symbol, or --path.');
   }
   if (values.path !== undefined && !entryQuery) {
     throw new Error('Select at least one entry point when using --path.');
+  }
+  if (values['include-reads'] && !entryQuery) {
+    throw new Error('Select at least one entry point when using --include-reads.');
   }
   if (values.path !== undefined && values.format === 'markdown') {
     throw new Error('--path supports summary and json formats.');
@@ -244,6 +259,7 @@ function main(): void {
           entryGlobs: values['entry-glob'] ?? [],
           entrySymbols: [...(values['entry-symbol'] ?? []), ...routes.symbols],
           entryExports: Boolean(values['entry-exports']),
+          includeReads: Boolean(values['include-reads']),
         })
       : null;
     if (paths && origins.length) paths.entryOrigins = origins;

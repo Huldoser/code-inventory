@@ -6,9 +6,16 @@ import type { CodeSymbol, Inventory, Location, ModuleReference } from './model.t
 
 type Step = {
   from: string;
-  kind: ModuleReference['kind'] | 'call' | 'construct' | 'jsx';
+  kind: ModuleReference['kind'] | 'call' | 'construct' | 'jsx' | 'read';
   location: Location;
 };
+
+export interface IndirectReference {
+  id: string;
+  name: string;
+  location: Location;
+  references: { from: string; location: Location }[];
+}
 
 export interface Reachability {
   snapshotId: string;
@@ -20,6 +27,7 @@ export interface Reachability {
   /** One shortest-path predecessor per reached module or declaration. Roots have no predecessor. */
   reached: { id: string; via: Step | null }[];
   declarations: { id: string; name: string; location: Location; status: 'reachable' | 'no-known-path' }[];
+  indirectlyReferenced?: IndirectReference[];
   limitations: string[];
 }
 
@@ -29,7 +37,12 @@ const moduleId = (file: string) => 'module:' + file;
 export function reachability(
   inventory: Inventory,
   files: readonly string[],
-  options: { entryGlobs?: readonly string[]; entrySymbols?: readonly string[]; entryExports?: boolean } = {},
+  options: {
+    entryGlobs?: readonly string[];
+    entrySymbols?: readonly string[];
+    entryExports?: boolean;
+    includeReads?: boolean;
+  } = {},
 ): Reachability {
   const selected = new Set(files.map((file) => posix.normalize(file)));
   const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
@@ -94,6 +107,17 @@ export function reachability(
       });
     }
   }
+  if (options.includeReads) {
+    for (const ref of inventory.references) {
+      if (ref.kind === 'read') {
+        connect(ref.targetId, {
+          from: ref.callerId ?? moduleId(ref.location.file),
+          kind: 'read',
+          location: ref.location,
+        });
+      }
+    }
+  }
   // Older snapshots lack the containing declaration on module edges.
   const byFile = new Map<string, CodeSymbol[]>();
   for (const dep of inventory.modules) {
@@ -125,6 +149,35 @@ export function reachability(
       queue.push(to);
     }
   }
+  const declarations: Reachability['declarations'] = inventory.symbols
+    .filter((s) => ['class', 'constructor', 'function', 'method'].includes(s.kind))
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      location: s.location,
+      status: paths.has(s.id) ? 'reachable' : 'no-known-path',
+    }));
+  const readsByTarget = new Map<string, { from: string; location: Location }[]>();
+  for (const ref of inventory.references) {
+    if (ref.kind !== 'read') continue;
+    const from = ref.callerId ?? moduleId(ref.location.file);
+    if (!paths.has(from)) continue;
+    const list = readsByTarget.get(ref.targetId);
+    if (list) list.push({ from, location: ref.location });
+    else readsByTarget.set(ref.targetId, [{ from, location: ref.location }]);
+  }
+  const indirectlyReferenced: IndirectReference[] = [];
+  for (const decl of declarations) {
+    if (decl.status !== 'no-known-path') continue;
+    const refs = readsByTarget.get(decl.id);
+    if (!refs?.length) continue;
+    indirectlyReferenced.push({
+      id: decl.id,
+      name: decl.name,
+      location: decl.location,
+      references: refs,
+    });
+  }
   return {
     snapshotId: inventory.snapshotId,
     entries,
@@ -132,14 +185,8 @@ export function reachability(
     completeness: inventory.completeness,
     diagnostics: inventory.diagnostics,
     reached: [...paths].map(([id, via]) => ({ id, via })),
-    declarations: inventory.symbols
-      .filter((s) => ['class', 'constructor', 'function', 'method'].includes(s.kind))
-      .map((s) => ({
-        id: s.id,
-        name: s.name,
-        location: s.location,
-        status: paths.has(s.id) ? 'reachable' : 'no-known-path',
-      })),
+    declarations,
+    ...(indirectlyReferenced.length ? { indirectlyReferenced } : {}),
     limitations: [
       'Paths follow resolved direct calls, construction and source module edges. Conditional code can contribute a path.',
       'Callbacks, external API consumers, framework dispatch, class initialization and computed imports can hide paths.',
