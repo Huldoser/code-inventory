@@ -35,6 +35,8 @@ The lines that follow identify each reference by file, line, column, kind, and s
 | What declarations are in the fixture? | `node dist/cli.js test/fixtures/basic`                                       |
 | What can the application entry reach? | `node dist/cli.js test/fixtures/basic --entry app.ts --format markdown`      |
 | How does an entry reach one symbol?   | `node dist/cli.js test/fixtures/basic --entry app.ts --path normalize`       |
+| Who transitively calls a symbol?      | `node dist/cli.js test/fixtures/basic --callers normalize`                   |
+| What does a symbol transitively call? | `node dist/cli.js test/fixtures/basic --callees main --depth 2`              |
 | How do I save the full snapshot?      | `node dist/cli.js test/fixtures/basic --format json --output inventory.json` |
 | How do I query a saved snapshot?      | `node dist/cli.js --from inventory.json --symbol normalize`                  |
 | How do I scan one TypeScript project? | `node dist/cli.js . --project tsconfig.build.json`                           |
@@ -52,7 +54,9 @@ For convention-based entry points, use a quoted pattern such as `--entry-glob 's
 
 To review what an external caller can reach by invoking a handler, use `--entry-symbol GET`. If several declarations share that name, the CLI lists their snapshot IDs. File entries trace module initialization. Entry-point reachability follows resolved direct calls, construction, JSX elements, and literal module edges. Combining both options includes both starting points. Add `--path <name-or-id>` with any entry option to print or emit (`--format json`) one shortest path from the selected entries to a single target declaration.
 
-Use `--from <inventory-json>` to load a previously saved `schemaVersion` 1 full inventory and run queries (`--symbol`, entry reachability, `--path`, `--changed-since`, or report formatting) without rescanning source files.
+Use `--callers <name-or-id>` or `--callees <name-or-id>` to traverse transitive resolved calls, constructions, and JSX elements to or from a single declaration (summary or JSON output). Add `--depth <n>` to limit traversal depth; the JSON report sets `truncated: true` when deeper callers or callees were cut off.
+
+Use `--from <inventory-json>` to load a previously saved `schemaVersion` 1 full inventory and run queries (`--symbol`, `--callers`, `--callees`, entry reachability, `--path`, `--changed-since`, or report formatting) without rescanning source files.
 
 Repeat `--entry` to combine entry points or `--project` to select multiple configs. Output files must be new. Use `--strict` when a partial result should set exit code 2. The CLI still produces the report.
 
@@ -73,7 +77,7 @@ const usage = usages(inventory, 'normalize');
 const paths = reachability(inventory, ['app.ts']);
 ```
 
-The package also exports `findings`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `entryPath`, `changeImpact`, `summary`, `usageText`, `markdown`, and `changeImpactMarkdown`.
+The package also exports `findings`, `callers`, `callees`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `entryPath`, `changeImpact`, `summary`, `usageText`, `callGraphText`, `markdown`, and `changeImpactMarkdown`.
 
 ## Documentation website
 

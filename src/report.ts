@@ -1,4 +1,5 @@
 import { compare } from './discovery.ts';
+import type { CallGraph } from './call-graph.ts';
 import type { Reachability } from './reachability.ts';
 import { findings, usages } from './query.ts';
 import type { CodeSymbol, Inventory, Usage } from './model.ts';
@@ -152,6 +153,39 @@ export function entryPathText(
     }
   } else {
     lines.push('No known path from the selected entries.');
+  }
+  lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
+  return lines.join('\n') + '\n';
+}
+
+/** Render a transitive callers or callees report with depth-indented nodes and edge locations. */
+export function callGraphText(report: CallGraph, inventory?: Inventory): string {
+  const byId = new Map<string, CodeSymbol>(
+    inventory ? inventory.symbols.map((symbol) => [symbol.id, symbol]) : [[report.target.id, report.target]],
+  );
+  if (!inventory) {
+    for (const node of report.nodes) {
+      if (node.symbol) byId.set(node.id, node.symbol);
+    }
+  }
+  const count = report.nodes.length;
+  const noun =
+    report.direction === 'callers' ? (count === 1 ? 'caller' : 'callers') : count === 1 ? 'callee' : 'callees';
+  const limit =
+    report.maxDepth === null ? '' : ` (max depth ${report.maxDepth}${report.truncated ? '; truncated' : ''})`;
+  const lines = [`${report.target.name} (${report.target.id})`, `${count} transitive ${noun}${limit}`];
+  for (const node of report.nodes) {
+    const indent = '  '.repeat(node.depth);
+    let label = node.id;
+    if (node.symbol) {
+      const container = node.symbol.containerId ? byId.get(node.symbol.containerId) : undefined;
+      const name = container ? `${container.name}.${node.symbol.name}` : node.symbol.name;
+      label = `${name} (${node.id})`;
+    }
+    const at = node.via.location;
+    lines.push(
+      `${indent}[${node.depth}] ${label} [${node.scope}] ${node.via.kind} at ${at.file}:${at.line}:${at.column}`,
+    );
   }
   lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
   return lines.join('\n') + '\n';

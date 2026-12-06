@@ -81,6 +81,13 @@ node dist/cli.js test/fixtures/basic --format markdown --output inventory.md</co
           contributes a read. The scanner cannot infer how often the callback runs. When several declarations share a
           name, use an exact ID from the snapshot or ambiguity error.
         </p>
+        <p>
+          To trace transitive callers or callees across calls, constructors, and JSX elements (optionally bounded with
+          <code>--depth</code>), run <code>--callers</code> or <code>--callees</code> against a directory or a saved
+          snapshot:
+        </p>
+        <pre><code>node dist/cli.js --from inventory.json --callers normalize --depth 2
+node dist/cli.js --from inventory.json --callees main</code></pre>
         <h2 id="paths">Trace an entry point</h2>
         <pre><code>node dist/cli.js test/fixtures/basic --entry app.ts --format markdown</code></pre>
         <p>
