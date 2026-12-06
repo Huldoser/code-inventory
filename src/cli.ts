@@ -1,33 +1,18 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
-import {
-  callees,
-  callers,
-  callGraphText,
-  diffInventories,
-  diffMarkdown,
-  diffText,
-  entryPath,
-  loadConfig,
-  workspaceEntries,
-  nextAppEntries,
-  nextRouteEntries,
-  packageEntries,
-  reachability,
-  scan,
-  markdown,
-  summary,
-  usages,
-  usageText,
-  type Inventory,
-  type ScanOptions,
-} from './index.ts';
-
+import { callees, callers } from './call-graph.ts';
 import { changeImpact, changeImpactMarkdown, changeImpactText } from './change-impact.ts';
-import { runMcpStdio } from './mcp.ts';
-import { selectSymbol } from './query.ts';
-import { entryPathText, reachabilityText } from './report.ts';
+import { scan } from './compiler.ts';
+import { loadConfig } from './config.ts';
+import { diffInventories, diffMarkdown, diffText } from './diff.ts';
+import type { Inventory } from './model.ts';
+import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
+import { packageEntries, workspaceEntries } from './package-entries.ts';
+import type { ScanOptions } from './projects.ts';
+import { selectSymbol, usages } from './query.ts';
+import { entryPath, reachability } from './reachability.ts';
+import { callGraphText, entryPathText, markdown, reachabilityText, summary, usageText } from './report.ts';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -89,7 +74,7 @@ function loadInventory(filePath: string): Inventory {
 }
 
 /** Start the read-only MCP stdio server for `code-inventory mcp [directory] [...]`. */
-function runMcpCli(args: string[]): void {
+async function runMcpCli(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -131,6 +116,7 @@ function runMcpCli(args: string[]): void {
       ...(values.production !== undefined ? { production: values.production } : {}),
     };
   }
+  const { runMcpStdio } = await import('./mcp.ts');
   runMcpStdio({
     directory,
     config: loadedConfig,
@@ -140,9 +126,9 @@ function runMcpCli(args: string[]): void {
 }
 
 /** Run a read-only scan; output files must be new paths to avoid overwriting user work. */
-function main(): void {
+async function main(): Promise<void> {
   if (process.argv[2] === 'mcp') {
-    runMcpCli(process.argv.slice(3));
+    await runMcpCli(process.argv.slice(3));
     return;
   }
   const { values, positionals } = parseArgs({
@@ -449,7 +435,7 @@ function main(): void {
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   process.stderr.write(`code-inventory: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;

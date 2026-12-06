@@ -216,17 +216,15 @@ describe('CLI', () => {
     expect(rootSymbolParsed.path).toEqual([{ id: target.id, via: null }]);
   });
 
-  it('rejects invalid --from inputs and scan-time options', () => {
+  it('rejects invalid --from inputs', () => {
     const dir = makeTempDir('inventory-from-errors-');
     const basicInventory = scan(basic);
-    const valid = join(dir, 'inventory.json');
     const invalidJson = join(dir, 'broken.json');
     const symbolReport = join(dir, 'symbol.json');
     const entryReport = join(dir, 'entry.json');
     const pathReport = join(dir, 'path.json');
     const badVersion = join(dir, 'v2.json');
 
-    writeFileSync(valid, JSON.stringify(basicInventory));
     writeFileSync(
       symbolReport,
       JSON.stringify({
@@ -277,6 +275,12 @@ describe('CLI', () => {
     const badVerRes = run('--from', badVersion);
     expect(badVerRes.status).toBe(1);
     expect(badVerRes.stderr).toContain('Unsupported schemaVersion');
+  });
+
+  it('rejects --from combined with scan-time options', () => {
+    const dir = makeTempDir('inventory-from-scan-options-');
+    const valid = join(dir, 'inventory.json');
+    writeFileSync(valid, JSON.stringify(scan(basic)));
 
     for (const scanFlag of [
       ['--project', 'tsconfig.json'],
