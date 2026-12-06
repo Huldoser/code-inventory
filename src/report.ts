@@ -39,8 +39,8 @@ export function usageText(usage: Usage): string {
   );
 }
 
-/** Escape source-controlled content before inserting it into Markdown tables. */
-function escape(value: string): string {
+/** Escape source-controlled content before inserting it into Markdown. */
+export function escapeMarkdown(value: string): string {
   return value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -54,11 +54,11 @@ function escape(value: string): string {
 export function markdown(inventory: Inventory): string {
   const rows = inventory.symbols.map((symbol) => {
     const usage = usages(inventory, symbol.id);
-    return `| ${escape(symbol.name)} | ${symbol.kind} | ${escape(symbol.location.file)}:${symbol.location.line} | ${usage.counts.references} | ${usage.counts.directCallSites} | ${symbol.scope} |`;
+    return `| ${escapeMarkdown(symbol.name)} | ${symbol.kind} | ${escapeMarkdown(symbol.location.file)}:${symbol.location.line} | ${usage.counts.references} | ${usage.counts.directCallSites} | ${symbol.scope} |`;
   });
   const candidates = findings(inventory).map((finding) => {
     const symbol = inventory.symbols.find((item) => item.id === finding.symbolId)!;
-    return `- ${escape(symbol.name)} (${escape(symbol.location.file)}:${symbol.location.line}): ${finding.message}${finding.uncertainty ? ' Analysis has unresolved evidence.' : ''}`;
+    return `- ${escapeMarkdown(symbol.name)} (${escapeMarkdown(symbol.location.file)}:${symbol.location.line}): ${finding.message}${finding.uncertainty ? ' Analysis has unresolved evidence.' : ''}`;
   });
   return [
     '# Code inventory',
@@ -84,7 +84,7 @@ export function markdown(inventory: Inventory): string {
     ...(inventory.diagnostics.length
       ? inventory.diagnostics.map(
           (diagnostic) =>
-            `- ${diagnostic.code}${diagnostic.location ? ` at ${escape(diagnostic.location.file)}:${diagnostic.location.line}` : ''}: ${escape(diagnostic.message)}`,
+            `- ${diagnostic.code}${diagnostic.location ? ` at ${escapeMarkdown(diagnostic.location.file)}:${diagnostic.location.line}` : ''}: ${escapeMarkdown(diagnostic.message)}`,
         )
       : ['No diagnostics.']),
     '',
@@ -113,24 +113,24 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
       lines.push(
         step
           ? '- ' +
-              escape(step.from) +
+              escapeMarkdown(step.from) +
               ' → ' +
-              escape(node.id) +
+              escapeMarkdown(node.id) +
               ' (' +
               step.kind +
               ' at ' +
-              escape(step.location.file) +
+              escapeMarkdown(step.location.file) +
               ':' +
               step.location.line +
               ')'
-          : '- Entry ' + escape(node.id),
+          : '- Entry ' + escapeMarkdown(node.id),
       );
     }
     lines.push('', '## Declarations with no known path', '');
   }
   for (const symbol of missing) {
     const line = symbol.name + ' at ' + symbol.location.file + ':' + symbol.location.line;
-    lines.push('- ' + (detailed ? escape(line) : line));
+    lines.push('- ' + (detailed ? escapeMarkdown(line) : line));
   }
   return [...lines, '', ...report.limitations].join('\n') + '\n';
 }

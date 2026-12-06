@@ -41,7 +41,9 @@ The lines that follow identify each reference by file, line, column, kind, and s
 
 In a Git checkout, run `npx code-inventory . --changed-since main` to see the declarations touched by tracked
 source changes, their exports, and references grouped by caller or test file. Deleted files and removed base lines
-appear separately. Add `--format json` to consume one shortest path of calls, constructions, or JSX elements per candidate test and changed declaration. The query uses the current checkout, including staged and unstaged edits.
+appear separately. Add `--format markdown` for a Markdown report suitable for pull request comments or CI summaries, or
+`--format json` to consume one shortest path of calls, constructions, or JSX elements per candidate test and changed
+declaration. The query uses the current checkout, including staged and unstaged edits.
 
 Use `--workspace-entries` to trace npm or pnpm workspace packages (from `package.json` `workspaces` or `pnpm-workspace.yaml`) and identify which manifest selected each file.
 Use `--next-routes` at a Next.js app root to trace exported HTTP handlers.
@@ -70,6 +72,8 @@ const inventory = scan('.');
 const usage = usages(inventory, 'normalize');
 const paths = reachability(inventory, ['app.ts']);
 ```
+
+The package also exports `findings`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `entryPath`, `changeImpact`, `summary`, `usageText`, `markdown`, and `changeImpactMarkdown`.
 
 ## Documentation website
 

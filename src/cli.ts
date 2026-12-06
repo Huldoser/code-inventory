@@ -15,7 +15,7 @@ import {
   type Inventory,
 } from './index.ts';
 
-import { changeImpact, changeImpactText } from './change-impact.ts';
+import { changeImpact, changeImpactMarkdown, changeImpactText } from './change-impact.ts';
 import { selectSymbol } from './query.ts';
 import { entryPathText, reachabilityText } from './report.ts';
 
@@ -135,11 +135,8 @@ function main(): void {
     throw new Error('--symbol supports summary and json formats.');
   }
   const base = values['changed-since'];
-  if (
-    base !== undefined &&
-    (entryQuery || values.symbol !== undefined || values.path !== undefined || values.format === 'markdown')
-  ) {
-    throw new Error('--changed-since is summary and json formats as a standalone query.');
+  if (base !== undefined && (entryQuery || values.symbol !== undefined || values.path !== undefined)) {
+    throw new Error('--changed-since cannot be combined with entry options, --symbol, or --path.');
   }
   if (values.path !== undefined && !entryQuery) {
     throw new Error('Select at least one entry point when using --path.');
@@ -160,7 +157,12 @@ function main(): void {
   let output: string;
   if (base !== undefined) {
     const report = changeImpact(directory, base, inventory);
-    output = values.format === 'json' ? JSON.stringify(report, null, 2) + '\n' : changeImpactText(report, inventory);
+    output =
+      values.format === 'json'
+        ? JSON.stringify(report, null, 2) + '\n'
+        : values.format === 'markdown'
+          ? changeImpactMarkdown(report, inventory)
+          : changeImpactText(report, inventory);
   } else {
     const origins = values['workspace-entries'] ? workspaceEntries(directory, inventory) : [];
     const routes = values['next-routes'] ? nextRouteEntries(inventory) : { files: [], symbols: [] };

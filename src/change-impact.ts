@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { sourceExtension } from './discovery.ts';
 import type { CodeSymbol, Inventory, Reference } from './model.ts';
+import { escapeMarkdown } from './report.ts';
 
 function git(directory: string, ...args: string[]): string {
   return execFileSync('git', ['--literal-pathspecs', ...args], {
@@ -110,7 +111,7 @@ function groupBy<T, K>(items: T[], keyOf: (item: T) => K): Map<K, T[]> {
   return groups;
 }
 
-function referenceGroups(references: Reference[], byId: Map<string, CodeSymbol>): string[] {
+function referenceGroups(references: Reference[], byId: Map<string, CodeSymbol>): { label: string; sites: string[] }[] {
   const groups = new Map<string, { label: string; sites: string[] }>();
   for (const ref of references) {
     const { file, line, column } = ref.location;
@@ -126,7 +127,7 @@ function referenceGroups(references: Reference[], byId: Map<string, CodeSymbol>)
     }
     group.sites.push(`${ref.kind} ${file}:${line}:${column}`);
   }
-  return Array.from(groups.values(), ({ label, sites }) => `  ${label}: ${sites.join(', ')}`);
+  return Array.from(groups.values());
 }
 
 function testPaths(target: string, byTarget: Map<string, Reference[]>) {
@@ -200,13 +201,15 @@ export function changeImpact(directory: string, base: string, inventory: Invento
   };
 }
 
-export function changeImpactText(report: ReturnType<typeof changeImpact>, inventory: Inventory): string {
+export type ChangeImpact = ReturnType<typeof changeImpact>;
+
+export function changeImpactText(report: ChangeImpact, inventory: Inventory): string {
   const byId = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
   const lines = [`Change impact since ${report.base}`];
   for (const { symbol, references, tests } of report.changes) {
     lines.push('', `${symbol.kind} ${symbol.name} (${symbol.location.file}:${symbol.location.line})`);
     if (symbol.exportedAs.length) lines.push(`  Exports: ${symbol.exportedAs.join(', ')}`);
-    const groups = referenceGroups(references, byId);
+    const groups = referenceGroups(references, byId).map(({ label, sites }) => `  ${label}: ${sites.join(', ')}`);
     lines.push(...(groups.length ? groups : ['  No references found in this scan.']));
     for (const test of tests) {
       const path = test.path.map((ref) => {
@@ -223,4 +226,63 @@ export function changeImpactText(report: ReturnType<typeof changeImpact>, invent
     `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
     '',
   ].join('\n');
+}
+
+/** Render a change-impact report as Markdown suitable for pull request comments or CI summaries. */
+export function changeImpactMarkdown(report: ChangeImpact, inventory: Inventory): string {
+  const byId = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
+  const lines = [
+    `# Change impact since ${escapeMarkdown(report.base)}`,
+    '',
+    `Snapshot: ${report.snapshotId}`,
+    '',
+    `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
+    '',
+    '## Changed declarations',
+  ];
+  if (report.changes.length) {
+    for (const { symbol, references, tests } of report.changes) {
+      lines.push(
+        '',
+        `### ${symbol.kind} ${escapeMarkdown(symbol.name)} (${escapeMarkdown(symbol.location.file)}:${symbol.location.line})`,
+      );
+      if (symbol.exportedAs.length) {
+        lines.push('', `Exports: ${symbol.exportedAs.map(escapeMarkdown).join(', ')}`);
+      }
+      const groups = referenceGroups(references, byId).map(
+        ({ label, sites }) => `- ${escapeMarkdown(label)}: ${sites.map(escapeMarkdown).join(', ')}`,
+      );
+      lines.push('', ...(groups.length ? groups : ['No references found in this scan.']));
+      if (tests.length) {
+        lines.push('', 'Candidate tests:', '');
+        for (const test of tests) {
+          const path = test.path.map((ref) => {
+            const at = ref.location;
+            const target = byId.get(ref.targetId)?.name ?? ref.targetId;
+            return `${escapeMarkdown(at.file)}:${at.line}:${at.column} → ${escapeMarkdown(target)}`;
+          });
+          lines.push(`- ${escapeMarkdown(test.file)}: ${path.join(', ')}`);
+        }
+      }
+    }
+  } else {
+    lines.push('', report.notes.length ? 'No changed declarations.' : 'No tracked source changes.');
+  }
+  lines.push(
+    '',
+    '## Diff notes',
+    '',
+    ...(report.notes.length ? report.notes.map((note) => `- ${escapeMarkdown(noteText(note))}`) : ['No diff notes.']),
+    '',
+    '## Diagnostics',
+    '',
+    ...(report.diagnostics.length
+      ? report.diagnostics.map(
+          (diagnostic) =>
+            `- ${escapeMarkdown(diagnostic.code)}${diagnostic.location ? ` at ${escapeMarkdown(diagnostic.location.file)}:${diagnostic.location.line}` : ''}: ${escapeMarkdown(diagnostic.message)}`,
+        )
+      : ['No diagnostics.']),
+    '',
+  );
+  return lines.join('\n');
 }
