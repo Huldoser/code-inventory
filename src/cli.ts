@@ -24,6 +24,7 @@ function main(): void {
       'workspace-entries': { type: 'boolean' },
       'next-routes': { type: 'boolean' },
       'package-entries': { type: 'boolean' },
+      'entry-exports': { type: 'boolean' },
       'entry-glob': { type: 'string', multiple: true },
       'entry-symbol': { type: 'string', multiple: true },
       entry: { type: 'string', multiple: true },
@@ -42,25 +43,27 @@ function main(): void {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--package-entries] [--workspace-entries] [--next-routes] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
+      'Usage: code-inventory [directory] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
     );
     return;
   }
   if (positionals.length > 1) throw new Error('Provide at most one directory.');
   if (!['summary', 'json', 'markdown'].includes(values.format)) throw new Error(`Unknown format: ${values.format}`);
   const directory = positionals[0] ?? '.';
-  const entryQuery =
+  const fileEntryQuery =
     values.entry ||
     values['entry-glob'] ||
-    values['entry-symbol'] ||
     values['package-entries'] ||
     values['workspace-entries'] ||
     values['next-routes'];
+  const entryQuery = fileEntryQuery || values['entry-symbol'] || values['entry-exports'];
   if (values.symbol && entryQuery) throw new Error('Select either entry points or --symbol.');
   if (values.symbol && values.format === 'markdown') throw new Error('--symbol supports summary and json formats.');
   const base = values['changed-since'];
   if (base !== undefined && (entryQuery || values.symbol !== undefined || values.format === 'markdown'))
     throw new Error('--changed-since is summary and json formats as a standalone query.');
+  if (values['entry-exports'] && !fileEntryQuery)
+    throw new Error('Select at least one entry file when using --entry-exports.');
   const inventory = scan(directory, {
     projects: values.project ?? [],
     exclude: values.exclude ?? [],
@@ -83,6 +86,7 @@ function main(): void {
       ? reachability(inventory, entries, {
           entryGlobs: values['entry-glob'] ?? [],
           entrySymbols: [...(values['entry-symbol'] ?? []), ...routes.symbols],
+          entryExports: Boolean(values['entry-exports']),
         })
       : null;
     if (paths && origins.length) paths.entryOrigins = origins;

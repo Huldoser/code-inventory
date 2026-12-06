@@ -226,3 +226,69 @@ it('traces JSX components across self-closing, open/close, member and class tags
   expect(validate(fromSymbol), JSON.stringify(validate.errors)).toBe(true);
   expect(entryPath(fromSymbol, formatLabel)?.map((n) => n.id)).toEqual([app, card, formatLabel]);
 });
+
+it('traces callable exports and re-exports from selected entry files when entryExports is enabled', () => {
+  const pkgRoot = resolve(import.meta.dirname, 'fixtures/entry-exports');
+  const pkgInventory = scan(pkgRoot);
+  expect(pkgInventory.diagnostics).toEqual([]);
+
+  const withoutExports = reachability(pkgInventory, ['index.ts']);
+  expect(withoutExports.declarations.every((s) => s.status === 'no-known-path')).toBe(true);
+
+  const withExports = reachability(pkgInventory, ['index.ts'], { entryExports: true });
+  const validate = new Ajv({ strictTypes: false }).compile(
+    JSON.parse(readFileSync(new URL('../docs/report-schema.json', import.meta.url), 'utf8')),
+  );
+  expect(validate(withExports), JSON.stringify(validate.errors)).toBe(true);
+
+  expect(
+    withExports.declarations
+      .filter((s) => s.status === 'reachable')
+      .map((s) => s.name)
+      .sort(),
+  ).toEqual([
+    'Client',
+    'constructor',
+    'directEntry',
+    'directHelper',
+    'formatValue',
+    'initClient',
+    'publicApi',
+    'run',
+    'runHelper',
+  ]);
+  expect(
+    withExports.declarations
+      .filter((s) => s.status === 'no-known-path')
+      .map((s) => s.name)
+      .sort(),
+  ).toEqual(['extraHelper', 'internalExportOnly', 'unusedApiHelper', 'unusedInEntry', 'unusedInternal']);
+
+  const publicApi = usages(pkgInventory, 'publicApi').symbol.id;
+  const formatValue = usages(pkgInventory, 'formatValue').symbol.id;
+  const client = usages(pkgInventory, 'Client').symbol.id;
+  const ctor = usages(pkgInventory, 'constructor').symbol.id;
+  const runMethod = usages(pkgInventory, 'run').symbol.id;
+  const initClient = usages(pkgInventory, 'initClient').symbol.id;
+  const runHelper = usages(pkgInventory, 'runHelper').symbol.id;
+  const directEntry = usages(pkgInventory, 'directEntry').symbol.id;
+  const internalExportOnly = usages(pkgInventory, 'internalExportOnly').symbol.id;
+
+  expect(withExports.entrySymbols).toEqual([client, ctor, directEntry, publicApi, runMethod].sort());
+  expect(entryPath(withExports, formatValue)?.map((n) => n.id)).toEqual([publicApi, formatValue]);
+  expect(entryPath(withExports, initClient)?.map((n) => n.id)).toEqual([ctor, initClient]);
+  expect(entryPath(withExports, runHelper)?.map((n) => n.id)).toEqual([runMethod, runHelper]);
+
+  const combined = reachability(pkgInventory, ['index.ts'], {
+    entryExports: true,
+    entrySymbols: ['publicApi', 'internalExportOnly'],
+  });
+  expect(validate(combined), JSON.stringify(validate.errors)).toBe(true);
+  expect(combined.entrySymbols).toEqual([client, ctor, directEntry, internalExportOnly, publicApi, runMethod].sort());
+  expect(combined.declarations.find((s) => s.name === 'extraHelper')?.status).toBe('reachable');
+
+  expect(() => reachability(pkgInventory, [], { entryExports: true })).toThrow('Select at least one entry file');
+  expect(() => reachability(pkgInventory, [], { entryExports: true, entrySymbols: ['publicApi'] })).toThrow(
+    'Select at least one entry file',
+  );
+});

@@ -90,6 +90,11 @@ node dist/cli.js test/fixtures/basic --format markdown --output inventory.md</co
           <code>--entry</code> to combine roots.
         </p>
         <p>
+          For libraries whose public entry files export functions or classes for external callers, combine a file entry
+          option such as <code>--package-entries</code> or <code>--entry</code> with <code>--entry-exports</code> to
+          trace calls from those exported declarations as well.
+        </p>
+        <p>
           In JSON, start at a reached node and follow <code>via.from</code> until you reach an entry. Each step gives
           the edge kind and its location. Consider other entry points, callbacks, framework dispatch, and external
           consumers before removing a declaration.
