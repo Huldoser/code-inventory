@@ -5,6 +5,9 @@ import {
   callees,
   callers,
   callGraphText,
+  diffInventories,
+  diffMarkdown,
+  diffText,
   entryPath,
   workspaceEntries,
   nextRouteEntries,
@@ -87,6 +90,7 @@ function main(): void {
     allowPositionals: true,
     options: {
       from: { type: 'string' },
+      diff: { type: 'string' },
       'workspace-entries': { type: 'boolean' },
       'next-routes': { type: 'boolean' },
       'package-entries': { type: 'boolean' },
@@ -113,7 +117,7 @@ function main(): void {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--from inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
+      'Usage: code-inventory [directory] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
     );
     return;
   }
@@ -133,6 +137,21 @@ function main(): void {
     values['workspace-entries'] ||
     values['next-routes'];
   const entryQuery = fileEntryQuery || values['entry-symbol'] || values['entry-exports'];
+  const base = values['changed-since'];
+  const callGraphQuery = values.callers !== undefined || values.callees !== undefined;
+  if (
+    values.diff !== undefined &&
+    (entryQuery ||
+      values.symbol !== undefined ||
+      values.path !== undefined ||
+      callGraphQuery ||
+      values.depth !== undefined ||
+      base !== undefined)
+  ) {
+    throw new Error(
+      '--diff cannot be combined with entry options, --symbol, --path, --callers, --callees, --depth, or --changed-since.',
+    );
+  }
   if (values.path !== undefined && values.symbol !== undefined) {
     throw new Error('Select either --path or --symbol.');
   }
@@ -140,8 +159,6 @@ function main(): void {
   if (values.symbol !== undefined && values.format === 'markdown') {
     throw new Error('--symbol supports summary and json formats.');
   }
-  const base = values['changed-since'];
-  const callGraphQuery = values.callers !== undefined || values.callees !== undefined;
   if (values.callers !== undefined && values.callees !== undefined) {
     throw new Error('Select either --callers or --callees.');
   }
@@ -180,6 +197,7 @@ function main(): void {
   }
   if (values['entry-exports'] && !fileEntryQuery)
     throw new Error('Select at least one entry file when using --entry-exports.');
+  const beforeInventory = values.diff !== undefined ? loadInventory(values.diff) : null;
   const inventory =
     values.from !== undefined
       ? loadInventory(values.from)
@@ -189,7 +207,15 @@ function main(): void {
           scopes: { test: values.test ?? [], tooling: values.tooling ?? [], production: values.production ?? [] },
         });
   let output: string;
-  if (base !== undefined) {
+  if (beforeInventory !== null) {
+    const report = diffInventories(beforeInventory, inventory);
+    output =
+      values.format === 'json'
+        ? JSON.stringify(report, null, 2) + '\n'
+        : values.format === 'markdown'
+          ? diffMarkdown(report)
+          : diffText(report);
+  } else if (base !== undefined) {
     const report = changeImpact(directory, base, inventory);
     output =
       values.format === 'json'

@@ -67,6 +67,12 @@ Static evidence only; no-reference findings are not proof of dead code.</code></
         </p>
         <pre><code>node dist/cli.js test/fixtures/basic --format json --output inventory.json
 node dist/cli.js test/fixtures/basic --format markdown --output inventory.md</code></pre>
+        <p>
+          To compare a previously saved snapshot against a new scan or a second saved snapshot, pass
+          <code>--diff</code> (with optional <code>--from</code> and <code>--format markdown</code> for PR or CI
+          summaries):
+        </p>
+        <pre><code>node dist/cli.js test/fixtures/basic --diff inventory.json --format markdown</code></pre>
         <h2 id="references">Inspect a symbol</h2>
         <pre><code>node dist/cli.js test/fixtures/basic --symbol normalize</code></pre>
         <p>

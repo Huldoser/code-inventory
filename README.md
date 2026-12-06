@@ -39,6 +39,7 @@ The lines that follow identify each reference by file, line, column, kind, and s
 | What does a symbol transitively call? | `node dist/cli.js test/fixtures/basic --callees main --depth 2`              |
 | How do I save the full snapshot?      | `node dist/cli.js test/fixtures/basic --format json --output inventory.json` |
 | How do I query a saved snapshot?      | `node dist/cli.js --from inventory.json --symbol normalize`                  |
+| How do I compare two snapshots?       | `node dist/cli.js --diff before.json --from after.json --format markdown`    |
 | How do I scan one TypeScript project? | `node dist/cli.js . --project tsconfig.build.json`                           |
 
 In a Git checkout, run `npx code-inventory . --changed-since main` to see the declarations touched by tracked
@@ -56,7 +57,9 @@ To review what an external caller can reach by invoking a handler, use `--entry-
 
 Use `--callers <name-or-id>` or `--callees <name-or-id>` to traverse transitive resolved calls, constructions, and JSX elements to or from a single declaration (summary or JSON output). Add `--depth <n>` to limit traversal depth; the JSON report sets `truncated: true` when deeper callers or callees were cut off.
 
-Use `--from <inventory-json>` to load a previously saved `schemaVersion` 1 full inventory and run queries (`--symbol`, `--callers`, `--callees`, entry reachability, `--path`, `--changed-since`, or report formatting) without rescanning source files.
+Use `--from <inventory-json>` to load a previously saved `schemaVersion` 1 full inventory and run queries (`--symbol`, `--callers`, `--callees`, entry reachability, `--path`, `--changed-since`, `--diff`, or report formatting) without rescanning source files.
+
+Use `--diff <before-inventory-json>` to compare a saved `schemaVersion` 1 inventory against either a live scan of `[directory]` or a second saved snapshot passed with `--from <after-inventory-json>`. Declarations are matched by file, container chain, kind, and normalized name so line shifts do not churn unchanged symbols. Supports `summary`, `markdown`, and `json` output; with `--strict`, exit code 2 reflects `after.completeness === 'partial'`.
 
 Repeat `--entry` to combine entry points or `--project` to select multiple configs. Output files must be new. Use `--strict` when a partial result should set exit code 2. The CLI still produces the report.
 
@@ -77,7 +80,7 @@ const usage = usages(inventory, 'normalize');
 const paths = reachability(inventory, ['app.ts']);
 ```
 
-The package also exports `findings`, `callers`, `callees`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `entryPath`, `changeImpact`, `summary`, `usageText`, `callGraphText`, `markdown`, and `changeImpactMarkdown`.
+The package also exports `findings`, `callers`, `callees`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `entryPath`, `changeImpact`, `diffInventories`, `summary`, `usageText`, `callGraphText`, `diffText`, `markdown`, `changeImpactMarkdown`, and `diffMarkdown`.
 
 ## Documentation website
 

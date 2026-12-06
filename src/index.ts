@@ -20,3 +20,5 @@ export type { ChangeImpact } from './change-impact.ts';
 export { nextRouteEntries } from './next-routes.ts';
 export { callers, callees } from './call-graph.ts';
 export type { CallGraph, CallGraphNode, CallGraphOptions } from './call-graph.ts';
+export { diffInventories, diffText, diffMarkdown } from './diff.ts';
+export type { InventoryDiff, DiffFinding, DiagnosticDelta } from './diff.ts';
