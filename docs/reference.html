@@ -80,10 +80,13 @@
           </dd>
           <dt><code>--workspace-entries</code></dt>
           <dd>
-            Read the root and member manifests matched by the root npm workspaces array, selecting member folders as npm
-            does: <code>*</code> and <code>**</code> skip dot folders unless a pattern names them, and a pattern
-            starting with <code>!</code> excludes the folders it matches. Each entry origin lists the manifest, field
-            and analyzed file. Use --project for any required compiler output mapping.
+            Read the root manifest (when present) and member manifests matched by the root <code>package.json</code>
+            <code>workspaces</code> array or the top-level <code>packages</code> list in
+            <code>pnpm-workspace.yaml</code> (with <code>package.json</code> taking precedence when both define
+            workspaces), selecting member folders as npm does: <code>*</code> and <code>**</code> skip dot folders
+            unless a pattern names them, and a pattern starting with <code>!</code> excludes the folders it matches.
+            Each entry origin lists the manifest, field and analyzed file. Use --project for any required compiler
+            output mapping.
           </dd>
           <dt><code>--next-routes</code></dt>
           <dd>
@@ -245,9 +248,10 @@
           The package root exports scan, usages, findings, reachability, packageEntries and entryPath. scan reads a
           directory synchronously. The other queries operate on its inventory or reachability report, except
           packageEntries(directory, inventory), which also reads the matching manifest and build configuration.
-          workspaceEntries(directory, inventory) returns manifest origins. nextRouteEntries(inventory) returns route
-          files and handler IDs. changeImpact(directory, base, inventory) queries Git against the current matching scan
-          and returns the structured change report. Pass the packageEntries result to reachability. entryPath(report,
+          workspaceEntries(directory, inventory) reads <code>package.json</code> <code>workspaces</code> or
+          <code>pnpm-workspace.yaml</code> and returns manifest origins. nextRouteEntries(inventory) returns route files
+          and handler IDs. changeImpact(directory, base, inventory) queries Git against the current matching scan and
+          returns the structured change report. Pass the packageEntries result to reachability. entryPath(report,
           symbolId) returns the ordered nodes of one shortest path, including the selected file or invocation root and
           target, or null for an unreached ID. Select the ID with usages. Each non-root node carries the edge kind and
           source location. summary, usageText and markdown render display text.
