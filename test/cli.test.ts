@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { scan, usages } from '../src/index.ts';
+import { reachability, scan, usages } from '../src/index.ts';
 
 const cli = resolve(import.meta.dirname, '../dist/cli.js');
 const basic = resolve(import.meta.dirname, 'fixtures/basic');
 const edge = resolve(import.meta.dirname, 'fixtures/edge');
+const entryExports = resolve(import.meta.dirname, 'fixtures/entry-exports');
 
 /** Exercise the compiled entry point rather than the command's internal implementation. */
 function run(...args: string[]) {
@@ -61,5 +62,28 @@ describe('CLI', () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('## Symbols');
     expect(result.stdout).toContain('## Analysis boundaries');
+  });
+
+  it('traces exported entry callables with --package-entries --entry-exports and rejects invalid combinations', () => {
+    const result = run(entryExports, '--package-entries', '--entry-exports', '--format', 'json');
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout)).toEqual(reachability(scan(entryExports), ['index.ts'], { entryExports: true }));
+
+    const alone = run(entryExports, '--entry-exports');
+    expect(alone.status).toBe(1);
+    expect(alone.stderr).toContain('Select at least one entry file');
+
+    const withSymbolOnly = run(entryExports, '--entry-exports', '--entry-symbol', 'publicApi');
+    expect(withSymbolOnly.status).toBe(1);
+    expect(withSymbolOnly.stderr).toContain('Select at least one entry file');
+
+    const withSymbolQuery = run(entryExports, '--package-entries', '--entry-exports', '--symbol', 'publicApi');
+    expect(withSymbolQuery.status).toBe(1);
+    expect(withSymbolQuery.stderr).toContain('Select either entry points or --symbol.');
+
+    const withChangedSince = run(entryExports, '--package-entries', '--entry-exports', '--changed-since', 'HEAD');
+    expect(withChangedSince.status).toBe(1);
+    expect(withChangedSince.stderr).toContain('--changed-since');
   });
 });

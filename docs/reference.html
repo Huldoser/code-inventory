@@ -99,7 +99,20 @@
             <code>"./features/*": "./dist/*.js"</code> expand against analyzed files and their predicted JavaScript
             outputs. An exact subpath or a more specific pattern takes precedence, including private paths blocked with
             <code>null</code>. If a target pattern has no matching source or predicted output, select its source
-            explicitly with <code>--entry</code>. External invocations of exported functions are outside this trace.
+            explicitly with <code>--entry</code>. By default, external invocations of exported declarations are outside
+            this trace; add <code>--entry-exports</code> to include callable exports from the selected entry files.
+          </dd>
+          <dt><code>--entry-exports</code></dt>
+          <dd>
+            Assume that callable declarations exported or re-exported from the selected entry files may be invoked
+            externally, and add them to <code>entrySymbols</code> alongside any explicit
+            <code>--entry-symbol</code> roots. Requires at least one file-selecting entry option such as
+            <code>--entry</code>, <code>--entry-glob</code>, <code>--package-entries</code>,
+            <code>--workspace-entries</code>, or <code>--next-routes</code>. Exported functions, methods, constructors,
+            and classes are included; for exported classes, all directly contained constructors and methods are included
+            because visibility modifiers are not stored in snapshots. Non-callable exports such as types, interfaces,
+            enums, and plain values are skipped. Library callers can pass
+            <code>reachability(inventory, files, { entryExports: true })</code>.
           </dd>
           <dt><code>--entry-symbol name-or-id</code></dt>
           <dd>
@@ -262,8 +275,9 @@
           <dd>
             In 0.3.0 this report has no <code>schemaVersion</code>. Validate it against the schema’s
             <code>entryReport</code> definition. File roots appear in <code>entries</code>. The optional
-            <code>entrySymbols</code> lists explicitly invoked declarations. Use <code>reached</code> to reconstruct
-            paths and <code>declarations</code> to look up reachability status. Step kinds in
+            <code>entrySymbols</code> lists assumed invocation roots (from <code>--entry-symbol</code>,
+            <code>--next-routes</code>, or <code>--entry-exports</code>). Use <code>reached</code> to reconstruct paths
+            and <code>declarations</code> to look up reachability status. Step kinds in
             <code>reached[].via.kind</code> include module edges, <code>call</code>, <code>construct</code>, and
             <code>jsx</code>; <code>changes[].tests[].path[].kind</code> in change-impact reports includes
             <code>call</code>, <code>construct</code>, and <code>jsx</code>.

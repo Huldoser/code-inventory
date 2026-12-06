@@ -29,7 +29,7 @@ const moduleId = (file: string) => 'module:' + file;
 export function reachability(
   inventory: Inventory,
   files: readonly string[],
-  options: { entryGlobs?: readonly string[]; entrySymbols?: readonly string[] } = {},
+  options: { entryGlobs?: readonly string[]; entrySymbols?: readonly string[]; entryExports?: boolean } = {},
 ): Reachability {
   const selected = new Set(files.map((file) => posix.normalize(file)));
   const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
@@ -39,6 +39,9 @@ export function reachability(
     for (const file of matches) selected.add(file);
   }
   const entries = [...selected].sort();
+  if (options.entryExports && !entries.length) {
+    throw new Error('Select at least one entry file when using --entry-exports.');
+  }
   const invoked = new Set<string>();
   for (const selector of options.entrySymbols ?? []) {
     const symbol = selectSymbol(inventory, selector);
@@ -46,6 +49,29 @@ export function reachability(
       throw new Error('Entry symbol must be a function, method or constructor: ' + selector);
     }
     invoked.add(symbol.id);
+  }
+  if (options.entryExports) {
+    const symbolsById = new Map<string, CodeSymbol>();
+    const classMembers = new Map<string, string[]>();
+    for (const symbol of inventory.symbols) {
+      symbolsById.set(symbol.id, symbol);
+      if (symbol.containerId && (symbol.kind === 'constructor' || symbol.kind === 'method')) {
+        const list = classMembers.get(symbol.containerId);
+        if (list) list.push(symbol.id);
+        else classMembers.set(symbol.containerId, [symbol.id]);
+      }
+    }
+    for (const exported of inventory.exports) {
+      if (!selected.has(exported.file) || !exported.targetId) continue;
+      const symbol = symbolsById.get(exported.targetId);
+      if (!symbol) continue;
+      if (symbol.kind === 'function' || symbol.kind === 'method' || symbol.kind === 'constructor') {
+        invoked.add(symbol.id);
+      } else if (symbol.kind === 'class') {
+        invoked.add(symbol.id);
+        for (const memberId of classMembers.get(symbol.id) ?? []) invoked.add(memberId);
+      }
+    }
   }
   const entrySymbols = [...invoked].sort();
   if (!entries.length && !entrySymbols.length) throw new Error('Select at least one entry file or symbol.');
