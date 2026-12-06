@@ -83,9 +83,10 @@
             lines use base coordinates. Deleted files and the old side of renames have no current declaration to query.
             Each candidate test has one shortest chain of resolved calls, constructions, or JSX elements to the changed
             declaration. Paths start at a site in a test file. An unexecuted helper in a test file may supply such a
-            site. Use summary or JSON output. The JSON report has kind <code>change-impact</code>, schemaVersion 1,
-            baseTree, snapshotId, diagnostics, changes and diff notes. Within each change, tests[].path lists located
-            references from the test toward the declaration.
+            site. Use summary, Markdown, or JSON output. Markdown escapes source-controlled names, paths, diff notes,
+            and diagnostics for pull request comments or CI summaries. The JSON report has kind
+            <code>change-impact</code>, schemaVersion 1, baseTree, snapshotId, diagnostics, changes and diff notes.
+            Within each change, tests[].path lists located references from the test toward the declaration.
           </dd>
           <dt><code>--workspace-entries</code></dt>
           <dd>
@@ -278,7 +279,8 @@
           returns the structured change report. Pass the packageEntries result to reachability. entryPath(report,
           symbolId) returns the ordered nodes of one shortest path, including the selected file or invocation root and
           target, or null for an unreached ID. Select the ID with usages. Each non-root node carries the edge kind and
-          source location. summary, usageText and markdown render display text.
+          source location. summary, usageText, markdown, and changeImpactMarkdown(report, inventory) render display
+          text.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>

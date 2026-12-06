@@ -4,6 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
+import { changeImpact, changeImpactMarkdown, scan, type ChangeImpact } from '../src/index.ts';
 
 function repository() {
   const root = mkdtempSync(join(tmpdir(), 'inventory-impact-'));
@@ -191,4 +192,183 @@ it('traces candidate test paths through JSX component rendering chains for chang
       { kind: 'jsx', location: { file: 'app.tsx', line: 6 } },
     ],
   });
+});
+
+it('renders change impact as Markdown from the library, CLI, and --from snapshots', () => {
+  const { directory, git, run } = repository();
+  const removed = join(directory, 'removed file.ts');
+  writeFileSync(removed, 'export function gone() {}\n');
+  writeFileSync(join(directory, 'leaf.ts'), 'export function leaf(){return 1;}\n');
+  writeFileSync(join(directory, 'wrapper.ts'), "import {leaf} from './leaf'; export function wrap(){return leaf();}\n");
+  writeFileSync(join(directory, 'indirect.test.ts'), "import {wrap} from './wrapper'; wrap();\n");
+  git('add', '--', 'package');
+  const base = git('write-tree');
+
+  // Clean working tree: no changes, no diff notes, no diagnostics.
+  const cleanCli = run(base, '--format', 'markdown');
+  expect(cleanCli.stderr).toBe('');
+  expect(cleanCli.status).toBe(0);
+  expect(cleanCli.stdout).toContain(`# Change impact since ${base}`);
+  expect(cleanCli.stdout).toContain('Analysis: complete; 0 diagnostics');
+  expect(cleanCli.stdout).toContain('## Changed declarations\n\nNo tracked source changes.');
+  expect(cleanCli.stdout).toContain('## Diff notes\n\nNo diff notes.');
+  expect(cleanCli.stdout).toContain('## Diagnostics\n\nNo diagnostics.');
+
+  // Notes-only change (deleted file only, no changed declarations).
+  rmSync(removed);
+  const notesOnly = run(base, '--format', 'markdown');
+  expect(notesOnly.status).toBe(0);
+  expect(notesOnly.stdout).toContain('## Changed declarations\n\nNo changed declarations.');
+  expect(notesOnly.stdout).toContain('## Diff notes\n\n- Deleted file: removed file.ts');
+
+  // Edit declarations (exported + referenced, indirect test path, unreferenced new declaration + top-level edit + diagnostic).
+  const definitions = join(directory, 'definitions.ts');
+  writeFileSync(definitions, readFileSync(definitions, 'utf8').replace('value.trim()', 'value.trimEnd()'));
+  writeFileSync(join(directory, 'leaf.ts'), 'export function leaf(){return 2;}\n');
+  writeFileSync(
+    join(directory, 'extra.ts'),
+    'const topLevel = 1;\nexport function unusedHelper() { return topLevel; }\n',
+  );
+  writeFileSync(join(directory, 'broken.ts'), "import './missing<tag>|`pipe`&amp';\n");
+  git('add', '--', 'package/extra.ts', 'package/broken.ts');
+
+  const inventory = scan(directory);
+  const report = changeImpact(directory, base, inventory);
+  const directMd = changeImpactMarkdown(report, inventory);
+
+  const cliMd = run(base, '--format', 'markdown');
+  expect(cliMd.stderr).toBe('');
+  expect(cliMd.status).toBe(0);
+  expect(cliMd.stdout).toBe(directMd);
+
+  // Verify --strict still sets exit code 2 on partial scans with --format markdown.
+  const strictMd = run(base, '--format', 'markdown', '--strict');
+  expect(strictMd.status).toBe(2);
+  expect(strictMd.stdout).toBe(directMd);
+
+  // Verify compatibility with --from <inventory.json> --changed-since <rev> --format markdown.
+  const savedPath = join(directory, '..', 'saved-inventory.json');
+  writeFileSync(savedPath, JSON.stringify(inventory, null, 2) + '\n');
+  const fromMd = run(base, '--from', savedPath, '--format', 'markdown');
+  expect(fromMd.stderr).toBe('');
+  expect(fromMd.status).toBe(0);
+  expect(fromMd.stdout).toBe(directMd);
+
+  // Verify sections and content.
+  expect(directMd).toContain(`# Change impact since ${base}`);
+  expect(directMd).toContain(`Snapshot: ${inventory.snapshotId}`);
+  expect(directMd).toContain(`Analysis: partial; ${inventory.diagnostics.length} diagnostics`);
+  expect(directMd).toContain('### function normalize (definitions.ts:1)');
+  expect(directMd).toContain('Exports: barrel.ts#clean, definitions.ts#normalize');
+  expect(directMd).toMatch(/- \[production\] main:.*call app\.ts:6:3.*call app\.ts:8:3.*read app\.ts:9:19/);
+  expect(directMd).toContain('- [test] spec.test.ts: import spec.test.ts:1:10, call spec.test.ts:4:3');
+  expect(directMd).toContain('Candidate tests:\n\n- spec.test.ts: spec.test.ts:4:3 → normalize');
+  expect(directMd).toContain('### function leaf (leaf.ts:1)');
+  expect(directMd).toContain('- indirect.test.ts: indirect.test.ts:1:33 → wrap, wrapper.ts:1:60 → leaf');
+  expect(directMd).toContain(
+    '### function unusedHelper (extra.ts:2)\n\nExports: extra.ts#unusedHelper\n\nNo references found in this scan.',
+  );
+  expect(directMd).toContain('- Deleted file: removed file.ts');
+  expect(directMd).toContain('- Removed base lines: definitions.ts:2');
+  expect(directMd).toContain('- Outside a declaration: extra.ts:1');
+  expect(directMd).toContain('## Diagnostics');
+  expect(directMd).toContain('broken.ts:1');
+  expect(directMd).toContain('&lt;tag&gt;&#124;&#96;pipe&#96;&amp;amp');
+  expect(directMd).not.toContain('<tag>');
+
+  // Still rejects combining --changed-since with entry options, --symbol, or --path even with --format markdown.
+  expect(run(base, '--format', 'markdown', '--symbol', 'normalize').status).toBe(1);
+  expect(run(base, '--format', 'markdown', '--entry', 'app.ts').status).toBe(1);
+  expect(run(base, '--format', 'markdown', '--entry', 'app.ts', '--path', 'normalize').status).toBe(1);
+});
+
+it('escapes Markdown and HTML characters in changeImpactMarkdown()', () => {
+  const inventory = scan(resolve(import.meta.dirname, 'fixtures/basic'));
+  const targetSymbol = {
+    ...inventory.symbols[0]!,
+    id: 'src/a<b|c>`d`&e.ts:0:function',
+    name: 'fn<T>|`x`&y',
+    location: { file: 'src/a<b|c>`d`&e.ts', line: 3, column: 1, start: 0, end: 10 },
+    exportedAs: ['barrel|1.ts#<exp>`name`&1'],
+  };
+  const callerSymbol = {
+    ...inventory.symbols[0]!,
+    id: 'src/caller.ts:0:function',
+    name: 'caller<1>|`a`&b',
+    location: { file: 'src/caller.ts', line: 1, column: 1, start: 0, end: 10 },
+  };
+  const customInventory = {
+    ...inventory,
+    symbols: [targetSymbol, callerSymbol],
+  };
+  const report: ChangeImpact = {
+    schemaVersion: 1,
+    kind: 'change-impact',
+    base: 'refs/heads/feat<1>|`x`&y\nnext',
+    baseTree: '0000000000000000000000000000000000000000',
+    snapshotId: inventory.snapshotId,
+    completeness: 'partial',
+    diagnostics: [
+      {
+        code: 'unresolved-module',
+        message: 'Bad <import> | `mod` & more\nline2',
+        location: { file: 'src/bad<file>|`1`&2.ts', line: 4, column: 1, start: 0, end: 1 },
+      },
+      {
+        code: 'TS9999',
+        message: 'Global <msg> | `x` & y',
+        location: null,
+      },
+    ],
+    changes: [
+      {
+        symbol: targetSymbol,
+        references: [
+          {
+            targetId: targetSymbol.id,
+            kind: 'call',
+            scope: 'production',
+            callerId: callerSymbol.id,
+            location: { file: 'src/call<site>|`1`&2.ts', line: 5, column: 2, start: 0, end: 1 },
+          },
+        ],
+        tests: [
+          {
+            file: 'test/<spec>|`1`&2.test.ts',
+            path: [
+              {
+                targetId: targetSymbol.id,
+                kind: 'call',
+                scope: 'test',
+                callerId: null,
+                location: { file: 'test/<spec>|`1`&2.test.ts', line: 7, column: 3, start: 0, end: 1 },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    notes: [
+      { kind: 'deleted-file', file: 'src/del<1>|`x`&y.ts' },
+      { kind: 'outside-scan', file: 'src/out<2>.ts', reason: 'excluded <rule>|`g`&1' },
+    ],
+  };
+
+  const md = changeImpactMarkdown(report, customInventory);
+  expect(md).toContain('# Change impact since refs/heads/feat&lt;1&gt;&#124;&#96;x&#96;&amp;y next');
+  expect(md).toContain('### function fn&lt;T&gt;&#124;&#96;x&#96;&amp;y (src/a&lt;b&#124;c&gt;&#96;d&#96;&amp;e.ts:3)');
+  expect(md).toContain('Exports: barrel&#124;1.ts#&lt;exp&gt;&#96;name&#96;&amp;1');
+  expect(md).toContain(
+    '- [production] caller&lt;1&gt;&#124;&#96;a&#96;&amp;b: call src/call&lt;site&gt;&#124;&#96;1&#96;&amp;2.ts:5:2',
+  );
+  expect(md).toContain(
+    '- test/&lt;spec&gt;&#124;&#96;1&#96;&amp;2.test.ts: test/&lt;spec&gt;&#124;&#96;1&#96;&amp;2.test.ts:7:3 → fn&lt;T&gt;&#124;&#96;x&#96;&amp;y',
+  );
+  expect(md).toContain('- Deleted file: src/del&lt;1&gt;&#124;&#96;x&#96;&amp;y.ts');
+  expect(md).toContain('- Outside scan: src/out&lt;2&gt;.ts (excluded &lt;rule&gt;&#124;&#96;g&#96;&amp;1)');
+  expect(md).toContain(
+    '- unresolved-module at src/bad&lt;file&gt;&#124;&#96;1&#96;&amp;2.ts:4: Bad &lt;import&gt; &#124; &#96;mod&#96; &amp; more line2',
+  );
+  expect(md).toContain('- TS9999: Global &lt;msg&gt; &#124; &#96;x&#96; &amp; y');
+  expect(md).not.toMatch(/[<>|`]/);
 });
