@@ -1,5 +1,19 @@
 # code-inventory
 
+## 0.6.0
+
+### Minor Changes
+
+- [#30](https://github.com/Huldoser/code-inventory/pull/30) [`da252cf`](https://github.com/Huldoser/code-inventory/commit/da252cf4ec73731c0c2720f4e1091156be2b8d18) - Add Markdown output support (`--format markdown`) for `--changed-since` and export `changeImpactMarkdown(report, inventory)` (and the `ChangeImpact` type) from the library, escaping source-controlled names, paths, diff notes, and diagnostics for pull request comments and CI summaries.
+
+- [#27](https://github.com/Huldoser/code-inventory/pull/27) [`8ca5406`](https://github.com/Huldoser/code-inventory/commit/8ca5406bf057734f023a3b662804cdbf2bd11cb1) - Add `--entry-exports` to the CLI and `entryExports?: boolean` to `reachability()` to assume that callable declarations exported or re-exported from selected entry files (functions, methods, constructors, and exported classes with their constructors and methods) may be invoked externally.
+
+- [#29](https://github.com/Huldoser/code-inventory/pull/29) [`67a5336`](https://github.com/Huldoser/code-inventory/commit/67a5336d42a45c6cc92c620408a0ef9d5a762806) - Add `--from <inventory-json>` to query a previously saved `schemaVersion` 1 full inventory snapshot without rescanning, and `--path <name-or-id>` to display or emit (`--format json`, `kind: "entry-path"`) one shortest path from selected entry points to a target declaration.
+
+- [#26](https://github.com/Huldoser/code-inventory/pull/26) [`b1e6ddb`](https://github.com/Huldoser/code-inventory/commit/b1e6ddb2c6de52afaa2868eafba0352022ecf512) - Trace JSX component edges (`kind: 'jsx'`) in `reachability()` and `changeImpact()` so rendering a JSX element connects callers to the rendered component and any helpers it calls. JSON entry reports (`reached[].via.kind`) and change-impact reports (`changes[].tests[].path[].kind`) can now emit `"jsx"` steps, as documented in `docs/report-schema.json`.
+
+- [#28](https://github.com/Huldoser/code-inventory/pull/28) [`68be35a`](https://github.com/Huldoser/code-inventory/commit/68be35a678d95caecc6da688073c420822a05efd) - Support `pnpm-workspace.yaml` in `--workspace-entries` and `workspaceEntries()`, falling back to its top-level `packages` list when root `package.json` has no `workspaces` field (including pnpm workspaces without a root `package.json`).
+
 ## 0.5.0
 
 ### Minor Changes
