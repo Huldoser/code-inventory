@@ -194,13 +194,10 @@ it('traces candidate test paths through JSX component rendering chains for chang
   });
 });
 
-it('renders change impact as Markdown from the library, CLI, and --from snapshots', () => {
+it('renders clean and notes-only change impact as Markdown', () => {
   const { directory, git, run } = repository();
   const removed = join(directory, 'removed file.ts');
   writeFileSync(removed, 'export function gone() {}\n');
-  writeFileSync(join(directory, 'leaf.ts'), 'export function leaf(){return 1;}\n');
-  writeFileSync(join(directory, 'wrapper.ts'), "import {leaf} from './leaf'; export function wrap(){return leaf();}\n");
-  writeFileSync(join(directory, 'indirect.test.ts'), "import {wrap} from './wrapper'; wrap();\n");
   git('add', '--', 'package');
   const base = git('write-tree');
 
@@ -216,12 +213,24 @@ it('renders change impact as Markdown from the library, CLI, and --from snapshot
 
   // Notes-only change (deleted file only, no changed declarations).
   rmSync(removed);
-  const notesOnly = run(base, '--format', 'markdown');
-  expect(notesOnly.status).toBe(0);
-  expect(notesOnly.stdout).toContain('## Changed declarations\n\nNo changed declarations.');
-  expect(notesOnly.stdout).toContain('## Diff notes\n\n- Deleted file: removed file.ts');
+  const inventory = scan(directory);
+  const notesOnly = changeImpactMarkdown(changeImpact(directory, base, inventory), inventory);
+  expect(notesOnly).toContain('## Changed declarations\n\nNo changed declarations.');
+  expect(notesOnly).toContain('## Diff notes\n\n- Deleted file: removed file.ts');
+  expect(notesOnly).toContain('## Diagnostics\n\nNo diagnostics.');
+});
 
-  // Edit declarations (exported + referenced, indirect test path, unreferenced new declaration + top-level edit + diagnostic).
+it('renders changed declarations, references, candidate tests, diff notes and diagnostics as Markdown', () => {
+  const { directory, git, run } = repository();
+  const removed = join(directory, 'removed file.ts');
+  writeFileSync(removed, 'export function gone() {}\n');
+  writeFileSync(join(directory, 'leaf.ts'), 'export function leaf(){return 1;}\n');
+  writeFileSync(join(directory, 'wrapper.ts'), "import {leaf} from './leaf'; export function wrap(){return leaf();}\n");
+  writeFileSync(join(directory, 'indirect.test.ts'), "import {wrap} from './wrapper'; wrap();\n");
+  git('add', '--', 'package');
+  const base = git('write-tree');
+
+  rmSync(removed);
   const definitions = join(directory, 'definitions.ts');
   writeFileSync(definitions, readFileSync(definitions, 'utf8').replace('value.trim()', 'value.trimEnd()'));
   writeFileSync(join(directory, 'leaf.ts'), 'export function leaf(){return 2;}\n');
@@ -241,20 +250,6 @@ it('renders change impact as Markdown from the library, CLI, and --from snapshot
   expect(cliMd.status).toBe(0);
   expect(cliMd.stdout).toBe(directMd);
 
-  // Verify --strict still sets exit code 2 on partial scans with --format markdown.
-  const strictMd = run(base, '--format', 'markdown', '--strict');
-  expect(strictMd.status).toBe(2);
-  expect(strictMd.stdout).toBe(directMd);
-
-  // Verify compatibility with --from <inventory.json> --changed-since <rev> --format markdown.
-  const savedPath = join(directory, '..', 'saved-inventory.json');
-  writeFileSync(savedPath, JSON.stringify(inventory, null, 2) + '\n');
-  const fromMd = run(base, '--from', savedPath, '--format', 'markdown');
-  expect(fromMd.stderr).toBe('');
-  expect(fromMd.status).toBe(0);
-  expect(fromMd.stdout).toBe(directMd);
-
-  // Verify sections and content.
   expect(directMd).toContain(`# Change impact since ${base}`);
   expect(directMd).toContain(`Snapshot: ${inventory.snapshotId}`);
   expect(directMd).toContain(`Analysis: partial; ${inventory.diagnostics.length} diagnostics`);
@@ -275,8 +270,33 @@ it('renders change impact as Markdown from the library, CLI, and --from snapshot
   expect(directMd).toContain('broken.ts:1');
   expect(directMd).toContain('&lt;tag&gt;&#124;&#96;pipe&#96;&amp;amp');
   expect(directMd).not.toContain('<tag>');
+});
 
-  // Still rejects combining --changed-since with entry options, --symbol, or --path even with --format markdown.
+it('supports --from and --strict and rejects incompatible options with --changed-since --format markdown', () => {
+  const { directory, git, run } = repository();
+  git('add', '--', 'package');
+  const base = git('write-tree');
+
+  const definitions = join(directory, 'definitions.ts');
+  writeFileSync(definitions, readFileSync(definitions, 'utf8').replace('value.trim()', 'value.trimEnd()'));
+  writeFileSync(join(directory, 'broken.ts'), "import './missing';\n");
+  git('add', '--', 'package/broken.ts');
+
+  const inventory = scan(directory);
+  const expected = changeImpactMarkdown(changeImpact(directory, base, inventory), inventory);
+  const savedPath = join(directory, '..', 'saved-inventory.json');
+  writeFileSync(savedPath, JSON.stringify(inventory, null, 2) + '\n');
+
+  const fromMd = run(base, '--from', savedPath, '--format', 'markdown');
+  expect(fromMd.stderr).toBe('');
+  expect(fromMd.status).toBe(0);
+  expect(fromMd.stdout).toBe(expected);
+
+  const strictMd = run(base, '--from', savedPath, '--format', 'markdown', '--strict');
+  expect(strictMd.stderr).toBe('');
+  expect(strictMd.status).toBe(2);
+  expect(strictMd.stdout).toBe(expected);
+
   expect(run(base, '--format', 'markdown', '--symbol', 'normalize').status).toBe(1);
   expect(run(base, '--format', 'markdown', '--entry', 'app.ts').status).toBe(1);
   expect(run(base, '--format', 'markdown', '--entry', 'app.ts', '--path', 'normalize').status).toBe(1);
