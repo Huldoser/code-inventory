@@ -2,9 +2,10 @@ import ts from 'typescript';
 import type { Inventory } from './model.ts';
 import { loadProjects } from './projects.ts';
 import { discover, portablePath } from './discovery.ts';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve, posix } from 'node:path';
 import picomatch from 'picomatch/posix.js';
+import { parsePnpmWorkspacePackages } from './pnpm-workspace.ts';
 
 /** Node substitutes the same nonempty subpath for every star in a target, including across directories. */
 function capture(parts: string[], path: string): string | null {
@@ -54,13 +55,28 @@ export function packageEntries(directory: string, inventory: Inventory): string[
   return [...new Set(manifestEntries(directory, inventory, '', false).map((origin) => origin.file))].sort();
 }
 
-export function workspaceEntries(directory: string, inventory: Inventory): EntryOrigin[] {
-  const root = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf8'));
-  const patterns: unknown = root.workspaces?.packages ?? root.workspaces;
-  if (!Array.isArray(patterns) || !patterns.every((p) => typeof p === 'string')) {
-    throw new Error('Expected an npm workspaces array in package.json.');
+function workspacePatterns(directory: string, hasRootManifest: boolean): string[] {
+  if (hasRootManifest) {
+    const root = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf8'));
+    if (root && typeof root === 'object' && root.workspaces !== undefined) {
+      const patterns: unknown = root.workspaces?.packages ?? root.workspaces;
+      if (!Array.isArray(patterns) || !patterns.every((p) => typeof p === 'string')) {
+        throw new Error('Expected an npm workspaces array in package.json.');
+      }
+      return patterns;
+    }
   }
-  const entries = manifestEntries(directory, inventory, '', true);
+  const pnpmWorkspacePath = resolve(directory, 'pnpm-workspace.yaml');
+  if (existsSync(pnpmWorkspacePath)) {
+    return parsePnpmWorkspacePackages(readFileSync(pnpmWorkspacePath, 'utf8'));
+  }
+  throw new Error('Expected a workspaces array in package.json or a packages list in pnpm-workspace.yaml.');
+}
+
+export function workspaceEntries(directory: string, inventory: Inventory): EntryOrigin[] {
+  const hasRootManifest = existsSync(resolve(directory, 'package.json'));
+  const patterns = workspacePatterns(directory, hasRootManifest);
+  const entries = hasRootManifest ? manifestEntries(directory, inventory, '', true) : [];
   const manifests = discover(directory, (name) => name === 'package.json').map((path) => portablePath(directory, path));
   const selected = workspaceMatcher(patterns);
   for (const manifest of manifests) {
