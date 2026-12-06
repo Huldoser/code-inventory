@@ -1,0 +1,777 @@
+import { resolve } from 'node:path';
+import manifest from '../package.json' with { type: 'json' };
+import { callees, callers } from './call-graph.ts';
+import { changeImpact } from './change-impact.ts';
+import { scan } from './compiler.ts';
+import { loadConfig, type ProjectConfig } from './config.ts';
+import { compare } from './discovery.ts';
+import type { Finding, Inventory, Scope, SymbolKind } from './model.ts';
+import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
+import { packageEntries, workspaceEntries } from './package-entries.ts';
+import type { ScanOptions } from './projects.ts';
+import { findings, selectSymbol, usages } from './query.ts';
+import { entryPath, reachability } from './reachability.ts';
+
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
+const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
+
+const SYMBOL_KINDS = new Set<SymbolKind>(['function', 'method', 'constructor', 'class', 'interface', 'type', 'enum']);
+const SCOPES = new Set<Scope>(['production', 'test', 'tooling']);
+const FINDING_KINDS = new Set<Finding['kind']>(['no-references-found', 'exported-without-local-usage']);
+
+const DEFAULT_LIMIT = 100;
+const MAX_LIMIT = 500;
+
+export interface McpServerOptions {
+  directory?: string;
+  scanOptions?: ScanOptions;
+  config?: ProjectConfig | null;
+  configPath?: string;
+  noConfig?: boolean;
+}
+
+export interface McpServer {
+  handleMessage(rawLine: string): string | null;
+}
+
+interface JsonSchema {
+  type: string;
+  description?: string;
+  enum?: readonly string[];
+  items?: JsonSchema;
+  minimum?: number;
+  maximum?: number;
+  properties?: Record<string, JsonSchema>;
+  required?: readonly string[];
+}
+
+interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: JsonSchema;
+  annotations: {
+    readOnlyHint: true;
+  };
+}
+
+const COMMON_SCAN_PROPERTIES: Record<string, JsonSchema> = {
+  directory: {
+    type: 'string',
+    description: 'Directory to analyze (defaults to the server root directory).',
+  },
+  refresh: {
+    type: 'boolean',
+    description: 'Force a fresh scan instead of reusing the in-memory cached snapshot.',
+  },
+};
+
+const ENTRY_PROPERTIES: Record<string, JsonSchema> = {
+  entries: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'Entry source files relative to the scan root.',
+  },
+  entryGlobs: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'Root-relative glob patterns selecting entry source files.',
+  },
+  entrySymbols: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'Function, method, or constructor names or snapshot IDs assumed to be invoked.',
+  },
+  entryExports: {
+    type: 'boolean',
+    description: 'Assume callable exports from selected entry files may be invoked externally.',
+  },
+  includeReads: {
+    type: 'boolean',
+    description: 'Also follow resolved read edges (such as callbacks or handler registrations).',
+  },
+  packageEntries: {
+    type: 'boolean',
+    description: 'Select runtime entry files from the root package.json.',
+  },
+  workspaceEntries: {
+    type: 'boolean',
+    description: 'Select runtime entry files across npm or pnpm workspaces.',
+  },
+  nextRoutes: {
+    type: 'boolean',
+    description: 'Select Next.js App Router route files and exported HTTP handlers.',
+  },
+  nextApp: {
+    type: 'boolean',
+    description: 'Select Next.js App Router convention files and callable framework exports.',
+  },
+};
+
+const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
+  {
+    name: 'scan_summary',
+    description:
+      'Return counts, findings totals, diagnostics breakdown, completeness, and limitations for the scanned project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMMON_SCAN_PROPERTIES,
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'list_symbols',
+    description: 'List and filter analyzed declarations (functions, methods, classes, types, interfaces, enums).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMMON_SCAN_PROPERTIES,
+        query: {
+          type: 'string',
+          description: 'Case-insensitive substring match on declaration name.',
+        },
+        kind: {
+          type: 'string',
+          enum: ['function', 'method', 'constructor', 'class', 'interface', 'type', 'enum'],
+          description: 'Exact declaration kind filter.',
+        },
+        file: {
+          type: 'string',
+          description: 'Exact or substring match on root-relative file path.',
+        },
+        scope: {
+          type: 'string',
+          enum: ['production', 'test', 'tooling'],
+          description: 'Exact scope filter.',
+        },
+        exportedOnly: {
+          type: 'boolean',
+          description: 'Return only declarations exported from a module.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: MAX_LIMIT,
+          description: `Maximum number of symbols to return (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}).`,
+        },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'symbol_usages',
+    description: 'Find all resolved references, call counts, and caller counts for one symbol by unique name or ID.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        symbol: {
+          type: 'string',
+          description: 'Exact unique symbol name or snapshot ID.',
+        },
+        ...COMMON_SCAN_PROPERTIES,
+      },
+      required: ['symbol'],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'list_findings',
+    description:
+      'List declarations with no local references found or exports without local usage, enriched with symbol metadata.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMMON_SCAN_PROPERTIES,
+        kind: {
+          type: 'string',
+          enum: ['no-references-found', 'exported-without-local-usage'],
+          description: 'Filter findings by kind.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: MAX_LIMIT,
+          description: `Maximum number of findings to return (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}).`,
+        },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'callers',
+    description: 'Traverse transitive incoming calls, constructions, and JSX references to a symbol.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        symbol: {
+          type: 'string',
+          description: 'Exact unique symbol name or snapshot ID.',
+        },
+        maxDepth: {
+          type: 'integer',
+          minimum: 0,
+          description: 'Optional maximum traversal depth (non-negative integer).',
+        },
+        ...COMMON_SCAN_PROPERTIES,
+      },
+      required: ['symbol'],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'callees',
+    description: 'Traverse transitive outgoing calls, constructions, and JSX references from a symbol.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        symbol: {
+          type: 'string',
+          description: 'Exact unique symbol name or snapshot ID.',
+        },
+        maxDepth: {
+          type: 'integer',
+          minimum: 0,
+          description: 'Optional maximum traversal depth (non-negative integer).',
+        },
+        ...COMMON_SCAN_PROPERTIES,
+      },
+      required: ['symbol'],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'reachability',
+    description:
+      'Trace reachable modules and declarations from entry files or symbols (falling back to code-inventory.json entry defaults).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...ENTRY_PROPERTIES,
+        ...COMMON_SCAN_PROPERTIES,
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'entry_path',
+    description: 'Find one shortest reachability path from selected entries to a target declaration.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        symbol: {
+          type: 'string',
+          description: 'Target declaration name or snapshot ID.',
+        },
+        ...ENTRY_PROPERTIES,
+        ...COMMON_SCAN_PROPERTIES,
+      },
+      required: ['symbol'],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'change_impact',
+    description:
+      'Compare a Git revision against the tracked working tree to list touched declarations, references, and candidate test paths.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        base: {
+          type: 'string',
+          description: 'Git revision to compare against the tracked working tree (e.g. HEAD or main).',
+        },
+        directory: COMMON_SCAN_PROPERTIES.directory!,
+        refresh: {
+          type: 'boolean',
+          description: 'Force a fresh scan before computing change impact (defaults to true).',
+        },
+      },
+      required: ['base'],
+    },
+    annotations: { readOnlyHint: true },
+  },
+];
+
+const TOOL_NAMES = new Set(TOOL_DEFINITIONS.map((tool) => tool.name));
+
+type JsonRpcId = string | number | null;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isValidId(value: unknown): value is JsonRpcId {
+  return typeof value === 'string' || typeof value === 'number' || value === null;
+}
+
+function serializeResult(id: JsonRpcId, result: unknown): string {
+  return JSON.stringify({ jsonrpc: '2.0', id, result });
+}
+
+function serializeError(id: JsonRpcId, code: number, message: string): string {
+  return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } });
+}
+
+function optionalString(args: Record<string, unknown>, key: string): string | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new Error(`Invalid argument "${key}": expected a string.`);
+  return value;
+}
+
+function requiredString(args: Record<string, unknown>, key: string): string {
+  const value = args[key];
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(`Missing or invalid required argument "${key}": expected a non-empty string.`);
+  }
+  return value;
+}
+
+function optionalBoolean(args: Record<string, unknown>, key: string): boolean | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new Error(`Invalid argument "${key}": expected a boolean.`);
+  return value;
+}
+
+function optionalStringArray(args: Record<string, unknown>, key: string): string[] | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
+    throw new Error(`Invalid argument "${key}": expected an array of strings.`);
+  }
+  return value;
+}
+
+function optionalNonNegativeInt(args: Record<string, unknown>, key: string): number | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new Error(`Invalid argument "${key}": expected a non-negative integer.`);
+  }
+  return value;
+}
+
+function optionalLimit(args: Record<string, unknown>): number {
+  const value = args.limit;
+  if (value === undefined) return DEFAULT_LIMIT;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new Error('Invalid argument "limit": expected a positive integer.');
+  }
+  return Math.min(value, MAX_LIMIT);
+}
+
+function mergeScanOptions(config: ProjectConfig | null, overrides?: ScanOptions): ScanOptions {
+  return {
+    projects: overrides?.projects !== undefined ? [...overrides.projects] : [...(config?.projects ?? [])],
+    exclude: [...(config?.exclude ?? []), ...(overrides?.exclude ?? [])],
+    scopes: {
+      test: [...(config?.scopes?.test ?? []), ...(overrides?.scopes?.test ?? [])],
+      tooling: [...(config?.scopes?.tooling ?? []), ...(overrides?.scopes?.tooling ?? [])],
+      production: [...(config?.scopes?.production ?? []), ...(overrides?.scopes?.production ?? [])],
+    },
+  };
+}
+
+function runReachabilityQuery(
+  directory: string,
+  inventory: Inventory,
+  config: ProjectConfig | null,
+  args: Record<string, unknown>,
+) {
+  const entriesArg = optionalStringArray(args, 'entries');
+  const entryGlobsArg = optionalStringArray(args, 'entryGlobs');
+  const entrySymbolsArg = optionalStringArray(args, 'entrySymbols');
+  const entryExportsArg = optionalBoolean(args, 'entryExports');
+  const includeReadsArg = optionalBoolean(args, 'includeReads');
+  const packageEntriesArg = optionalBoolean(args, 'packageEntries');
+  const workspaceEntriesArg = optionalBoolean(args, 'workspaceEntries');
+  const nextRoutesArg = optionalBoolean(args, 'nextRoutes');
+  const nextAppArg = optionalBoolean(args, 'nextApp');
+
+  const hasFileEntryArg = Boolean(
+    (entriesArg && entriesArg.length > 0) ||
+    (entryGlobsArg && entryGlobsArg.length > 0) ||
+    packageEntriesArg ||
+    workspaceEntriesArg ||
+    nextRoutesArg ||
+    nextAppArg,
+  );
+  const hasEntrySelectingArg = hasFileEntryArg || Boolean(entrySymbolsArg && entrySymbolsArg.length > 0);
+
+  const effectiveEntries = hasEntrySelectingArg ? (entriesArg ?? []) : (config?.entries ?? []);
+  const effectiveEntryGlobs = hasEntrySelectingArg ? (entryGlobsArg ?? []) : (config?.entryGlobs ?? []);
+  const effectiveEntrySymbols = hasEntrySelectingArg ? (entrySymbolsArg ?? []) : (config?.entrySymbols ?? []);
+  const usePackageEntries = hasEntrySelectingArg ? Boolean(packageEntriesArg) : Boolean(config?.packageEntries);
+  const useWorkspaceEntries = hasEntrySelectingArg ? Boolean(workspaceEntriesArg) : Boolean(config?.workspaceEntries);
+  const useNextRoutes = hasEntrySelectingArg ? Boolean(nextRoutesArg) : Boolean(config?.nextRoutes);
+  const useNextApp = hasEntrySelectingArg ? Boolean(nextAppArg) : Boolean(config?.nextApp);
+  const useEntryExports =
+    entryExportsArg !== undefined
+      ? entryExportsArg
+      : hasEntrySelectingArg
+        ? hasFileEntryArg && Boolean(config?.entryExports)
+        : Boolean(config?.entryExports);
+  const useIncludeReads = includeReadsArg !== undefined ? includeReadsArg : Boolean(config?.includeReads);
+
+  const origins = useWorkspaceEntries ? workspaceEntries(directory, inventory) : [];
+  const routes = useNextRoutes ? nextRouteEntries(inventory) : { files: [], symbols: [] };
+  const nextApp = useNextApp ? nextAppEntries(inventory) : { files: [], symbols: [] };
+  const allEntries = [
+    ...origins.map((origin) => origin.file),
+    ...routes.files,
+    ...nextApp.files,
+    ...effectiveEntries,
+    ...(usePackageEntries ? packageEntries(directory, inventory) : []),
+  ];
+  const report = reachability(inventory, allEntries, {
+    entryGlobs: effectiveEntryGlobs,
+    entrySymbols: [...effectiveEntrySymbols, ...routes.symbols, ...nextApp.symbols],
+    entryExports: useEntryExports,
+    includeReads: useIncludeReads,
+  });
+  if (origins.length) report.entryOrigins = origins;
+  return report;
+}
+
+/** Create an in-process read-only MCP JSON-RPC 2.0 server with in-memory inventory caching. */
+export function createMcpServer(options: McpServerOptions = {}): McpServer {
+  const defaultRoot = resolve(options.directory ?? '.');
+  const skipAutoConfig = options.noConfig === true || options.config === null;
+  const defaultConfig: ProjectConfig | null =
+    options.config !== undefined
+      ? options.config
+      : options.noConfig
+        ? null
+        : options.configPath !== undefined
+          ? (loadConfig(defaultRoot, options.configPath)?.config ?? null)
+          : (loadConfig(defaultRoot)?.config ?? null);
+
+  const cache = new Map<string, Inventory>();
+
+  function getSnapshot(directoryArg?: string, refresh = false) {
+    const targetDir = directoryArg !== undefined ? resolve(defaultRoot, directoryArg) : defaultRoot;
+    const config =
+      targetDir === defaultRoot ? defaultConfig : skipAutoConfig ? null : (loadConfig(targetDir)?.config ?? null);
+    const effectiveScanOptions = mergeScanOptions(config, options.scanOptions);
+    const cacheKey = `${targetDir}\0${JSON.stringify(effectiveScanOptions)}`;
+    if (!refresh) {
+      const cached = cache.get(cacheKey);
+      if (cached) return { directory: targetDir, config, inventory: cached };
+    }
+    const inventory = scan(targetDir, effectiveScanOptions);
+    cache.set(cacheKey, inventory);
+    return { directory: targetDir, config, inventory };
+  }
+
+  function executeTool(name: string, args: Record<string, unknown>): unknown {
+    const directoryArg = optionalString(args, 'directory');
+
+    switch (name) {
+      case 'scan_summary': {
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const { inventory } = getSnapshot(directoryArg, refresh);
+        const analyzedFiles = inventory.files.filter((file) => file.status === 'analyzed').length;
+        const excludedFiles = inventory.files.length - analyzedFiles;
+        const directCallSites = inventory.references.filter((ref) => ref.kind === 'call').length;
+        const allFindings = findings(inventory);
+        const noReferencesFound = allFindings.filter((item) => item.kind === 'no-references-found').length;
+        const exportedWithoutLocalUsage = allFindings.filter(
+          (item) => item.kind === 'exported-without-local-usage',
+        ).length;
+        const diagCounts = new Map<string, number>();
+        for (const diagnostic of inventory.diagnostics) {
+          diagCounts.set(diagnostic.code, (diagCounts.get(diagnostic.code) ?? 0) + 1);
+        }
+        const diagnosticsByCode: Record<string, number> = {};
+        for (const [code, count] of Array.from(diagCounts).sort(([a], [b]) => compare(a, b))) {
+          diagnosticsByCode[code] = count;
+        }
+        return {
+          snapshotId: inventory.snapshotId,
+          completeness: inventory.completeness,
+          analyzedFiles,
+          excludedFiles,
+          symbolCount: inventory.symbols.length,
+          referenceCount: inventory.references.length,
+          directCallSites,
+          findings: {
+            noReferencesFound,
+            exportedWithoutLocalUsage,
+          },
+          diagnosticsCount: inventory.diagnostics.length,
+          diagnosticsByCode,
+          limitations: inventory.limitations,
+        };
+      }
+
+      case 'list_symbols': {
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const query = optionalString(args, 'query');
+        const kind = optionalString(args, 'kind');
+        const file = optionalString(args, 'file');
+        const scope = optionalString(args, 'scope');
+        const exportedOnly = optionalBoolean(args, 'exportedOnly') ?? false;
+        const limit = optionalLimit(args);
+
+        if (kind !== undefined && !SYMBOL_KINDS.has(kind as SymbolKind)) {
+          throw new Error(`Invalid argument "kind": ${kind}`);
+        }
+        if (scope !== undefined && !SCOPES.has(scope as Scope)) {
+          throw new Error(`Invalid argument "scope": ${scope}`);
+        }
+
+        const { inventory } = getSnapshot(directoryArg, refresh);
+        const normalizedQuery = query?.toLowerCase();
+        const matched = inventory.symbols.filter((symbol) => {
+          if (normalizedQuery !== undefined && !symbol.name.toLowerCase().includes(normalizedQuery)) return false;
+          if (kind !== undefined && symbol.kind !== kind) return false;
+          if (file !== undefined && !symbol.location.file.includes(file)) return false;
+          if (scope !== undefined && symbol.scope !== scope) return false;
+          if (exportedOnly && symbol.exportedAs.length === 0) return false;
+          return true;
+        });
+        const symbols = matched.slice(0, limit);
+        return {
+          snapshotId: inventory.snapshotId,
+          total: matched.length,
+          returned: symbols.length,
+          symbols,
+        };
+      }
+
+      case 'symbol_usages': {
+        const symbol = requiredString(args, 'symbol');
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const { inventory } = getSnapshot(directoryArg, refresh);
+        const usage = usages(inventory, symbol);
+        return {
+          snapshotId: inventory.snapshotId,
+          completeness: inventory.completeness,
+          diagnostics: inventory.diagnostics,
+          usage,
+        };
+      }
+
+      case 'list_findings': {
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const kind = optionalString(args, 'kind');
+        const limit = optionalLimit(args);
+        if (kind !== undefined && !FINDING_KINDS.has(kind as Finding['kind'])) {
+          throw new Error(`Invalid argument "kind": ${kind}`);
+        }
+
+        const { inventory } = getSnapshot(directoryArg, refresh);
+        const byId = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
+        const matched = findings(inventory)
+          .filter((item) => kind === undefined || item.kind === kind)
+          .map((item) => {
+            const symbol = byId.get(item.symbolId);
+            return {
+              symbolId: item.symbolId,
+              kind: item.kind,
+              message: item.message,
+              uncertainty: item.uncertainty,
+              symbol: symbol
+                ? {
+                    name: symbol.name,
+                    kind: symbol.kind,
+                    location: symbol.location,
+                    scope: symbol.scope,
+                    exportedAs: symbol.exportedAs,
+                  }
+                : null,
+            };
+          });
+        const returned = matched.slice(0, limit);
+        return {
+          snapshotId: inventory.snapshotId,
+          completeness: inventory.completeness,
+          total: matched.length,
+          returned: returned.length,
+          findings: returned,
+        };
+      }
+
+      case 'callers': {
+        const symbol = requiredString(args, 'symbol');
+        const maxDepth = optionalNonNegativeInt(args, 'maxDepth');
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const { inventory } = getSnapshot(directoryArg, refresh);
+        return callers(inventory, symbol, maxDepth !== undefined ? { maxDepth } : {});
+      }
+
+      case 'callees': {
+        const symbol = requiredString(args, 'symbol');
+        const maxDepth = optionalNonNegativeInt(args, 'maxDepth');
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const { inventory } = getSnapshot(directoryArg, refresh);
+        return callees(inventory, symbol, maxDepth !== undefined ? { maxDepth } : {});
+      }
+
+      case 'reachability': {
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const { directory, config, inventory } = getSnapshot(directoryArg, refresh);
+        return runReachabilityQuery(directory, inventory, config, args);
+      }
+
+      case 'entry_path': {
+        const symbol = requiredString(args, 'symbol');
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const { directory, config, inventory } = getSnapshot(directoryArg, refresh);
+        const paths = runReachabilityQuery(directory, inventory, config, args);
+        const target = selectSymbol(inventory, symbol);
+        const found = entryPath(paths, target.id);
+        return {
+          schemaVersion: inventory.schemaVersion,
+          kind: 'entry-path' as const,
+          snapshotId: paths.snapshotId,
+          completeness: paths.completeness,
+          diagnostics: paths.diagnostics,
+          entries: paths.entries,
+          ...(paths.entrySymbols?.length ? { entrySymbols: paths.entrySymbols } : {}),
+          ...(paths.entryOrigins?.length ? { entryOrigins: paths.entryOrigins } : {}),
+          target,
+          path: found,
+        };
+      }
+
+      case 'change_impact': {
+        const base = requiredString(args, 'base');
+        const refresh = optionalBoolean(args, 'refresh') ?? true;
+        const { directory, inventory } = getSnapshot(directoryArg, refresh);
+        return changeImpact(directory, base, inventory);
+      }
+
+      default:
+        throw new Error(`Unknown tool: ${name}`);
+    }
+  }
+
+  function handleMessage(rawLine: string): string | null {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0) return null;
+
+    let message: unknown;
+    try {
+      message = JSON.parse(trimmed);
+    } catch {
+      return serializeError(null, -32700, 'Parse error: invalid JSON.');
+    }
+
+    if (!isRecord(message)) {
+      return serializeError(null, -32600, 'Invalid Request: expected a JSON object.');
+    }
+
+    const hasId = Object.prototype.hasOwnProperty.call(message, 'id') && message.id !== undefined;
+    if (hasId && !isValidId(message.id)) {
+      return serializeError(null, -32600, 'Invalid Request: invalid "id" field.');
+    }
+    const id: JsonRpcId = hasId ? (message.id as JsonRpcId) : null;
+
+    if (message.jsonrpc !== '2.0' || typeof message.method !== 'string' || message.method.length === 0) {
+      return serializeError(id, -32600, 'Invalid Request: expected JSON-RPC 2.0 request with a method.');
+    }
+
+    // Notifications omit "id" and must not receive a response.
+    if (!hasId) {
+      return null;
+    }
+
+    const params = message.params;
+    if (params !== undefined && !isRecord(params)) {
+      return serializeError(id, -32602, 'Invalid params: expected an object.');
+    }
+
+    switch (message.method) {
+      case 'initialize': {
+        const requestedVersion = typeof params?.protocolVersion === 'string' ? params.protocolVersion : undefined;
+        const protocolVersion =
+          requestedVersion !== undefined && SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion)
+            ? requestedVersion
+            : DEFAULT_PROTOCOL_VERSION;
+        return serializeResult(id, {
+          protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: {
+            name: 'code-inventory',
+            version: manifest.version,
+          },
+        });
+      }
+
+      case 'ping':
+        return serializeResult(id, {});
+
+      case 'tools/list':
+        return serializeResult(id, { tools: TOOL_DEFINITIONS });
+
+      case 'tools/call': {
+        if (!params || typeof params.name !== 'string' || params.name.length === 0) {
+          return serializeError(id, -32602, 'Invalid params: expected a tool name.');
+        }
+        if (!TOOL_NAMES.has(params.name)) {
+          return serializeError(id, -32602, `Unknown tool: ${params.name}`);
+        }
+        if (params.arguments !== undefined && !isRecord(params.arguments)) {
+          return serializeError(id, -32602, 'Invalid params: "arguments" must be an object.');
+        }
+        const toolArgs = params.arguments ?? {};
+        try {
+          const result = executeTool(params.name, toolArgs);
+          return serializeResult(id, {
+            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+          });
+        } catch (error) {
+          return serializeResult(id, {
+            content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }],
+            isError: true,
+          });
+        }
+      }
+
+      default:
+        return serializeError(id, -32601, `Method not found: ${message.method}`);
+    }
+  }
+
+  return { handleMessage };
+}
+
+/** Attach an MCP server to process.stdin / process.stdout using newline-delimited JSON-RPC 2.0. */
+export function runMcpStdio(options: McpServerOptions = {}): void {
+  const server = createMcpServer(options);
+  let buffer = '';
+
+  const emit = (line: string): void => {
+    const response = server.handleMessage(line);
+    if (response !== null) {
+      process.stdout.write(response + '\n');
+    }
+  };
+
+  process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EPIPE') return;
+    throw error;
+  });
+
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk: string) => {
+    buffer += chunk;
+    let newlineIndex = buffer.indexOf('\n');
+    while (newlineIndex !== -1) {
+      const line = buffer.slice(0, newlineIndex).replace(/\r$/, '');
+      buffer = buffer.slice(newlineIndex + 1);
+      emit(line);
+      newlineIndex = buffer.indexOf('\n');
+    }
+  });
+  process.stdin.on('end', () => {
+    const trailing = buffer.replace(/\r$/, '');
+    if (trailing.trim().length > 0) {
+      emit(trailing);
+    }
+  });
+  process.stdin.resume();
+}

@@ -1,0 +1,549 @@
+import { describe, it, expect, onTestFinished } from 'vitest';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import manifest from '../package.json' with { type: 'json' };
+import { createMcpServer, scan, usages, type McpServer } from '../src/index.ts';
+
+const cli = resolve(import.meta.dirname, '../dist/cli.js');
+const basic = resolve(import.meta.dirname, 'fixtures/basic');
+const edge = resolve(import.meta.dirname, 'fixtures/edge');
+const callGraphFixture = resolve(import.meta.dirname, 'fixtures/call-graph');
+const entryExports = resolve(import.meta.dirname, 'fixtures/entry-exports');
+const nextApp = resolve(import.meta.dirname, 'fixtures/next-app');
+const reachabilityReads = resolve(import.meta.dirname, 'fixtures/reachability-reads');
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function copyFixture(source: string, prefix: string): string {
+  const dir = makeTempDir(prefix);
+  cpSync(source, dir, { recursive: true });
+  return dir;
+}
+
+function send(server: McpServer, message: unknown) {
+  const raw = server.handleMessage(JSON.stringify(message));
+  return raw === null ? null : (JSON.parse(raw) as Record<string, unknown>);
+}
+
+function callTool(server: McpServer, name: string, args?: Record<string, unknown>, id: string | number = 1) {
+  const response = send(server, {
+    jsonrpc: '2.0',
+    id,
+    method: 'tools/call',
+    params: args === undefined ? { name } : { name, arguments: args },
+  }) as {
+    jsonrpc: '2.0';
+    id: string | number;
+    result?: { content: { type: 'text'; text: string }[]; isError?: boolean };
+    error?: { code: number; message: string };
+  };
+  return response;
+}
+
+function parseToolResult<T = Record<string, unknown>>(server: McpServer, name: string, args?: Record<string, unknown>) {
+  const response = callTool(server, name, args);
+  expect(response.error).toBeUndefined();
+  expect(response.result?.isError).toBeUndefined();
+  expect(response.result?.content).toHaveLength(1);
+  expect(response.result?.content[0]?.type).toBe('text');
+  return JSON.parse(response.result!.content[0]!.text) as T;
+}
+
+describe('MCP server protocol (in-process)', () => {
+  it('handles initialize, notifications, ping, tools/list, and JSON-RPC error codes', () => {
+    const server = createMcpServer({ directory: basic });
+
+    // Supported protocolVersion is echoed.
+    const init = send(server, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
+    });
+    expect(init).toEqual({
+      jsonrpc: '2.0',
+      id: 1,
+      result: {
+        protocolVersion: '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'code-inventory', version: manifest.version },
+      },
+    });
+
+    // Unsupported or missing protocolVersion falls back to 2025-03-26.
+    const initFallback = send(server, {
+      jsonrpc: '2.0',
+      id: 'init-2',
+      method: 'initialize',
+      params: { protocolVersion: '2099-01-01' },
+    }) as { result: { protocolVersion: string } };
+    expect(initFallback.result.protocolVersion).toBe('2025-03-26');
+
+    // Notifications return null (no response).
+    expect(send(server, { jsonrpc: '2.0', method: 'notifications/initialized' })).toBeNull();
+    expect(send(server, { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } })).toBeNull();
+    expect(server.handleMessage('   \r\n')).toBeNull();
+
+    // ping returns {}.
+    expect(send(server, { jsonrpc: '2.0', id: 2, method: 'ping' })).toEqual({
+      jsonrpc: '2.0',
+      id: 2,
+      result: {},
+    });
+
+    // tools/list returns all 9 tools with valid JSON Schema objects.
+    const listed = send(server, { jsonrpc: '2.0', id: 3, method: 'tools/list' }) as {
+      result: { tools: { name: string; description: string; inputSchema: { type: string; properties?: object } }[] };
+    };
+    const names = listed.result.tools.map((tool) => tool.name);
+    expect(names).toEqual([
+      'scan_summary',
+      'list_symbols',
+      'symbol_usages',
+      'list_findings',
+      'callers',
+      'callees',
+      'reachability',
+      'entry_path',
+      'change_impact',
+    ]);
+    for (const tool of listed.result.tools) {
+      expect(tool.description.length).toBeGreaterThan(10);
+      expect(tool.inputSchema.type).toBe('object');
+      expect(tool.inputSchema.properties).toBeDefined();
+    }
+
+    // Parse error (-32700)
+    const parseErr = JSON.parse(server.handleMessage('{not json')!) as {
+      id: null;
+      error: { code: number };
+    };
+    expect(parseErr.id).toBeNull();
+    expect(parseErr.error.code).toBe(-32700);
+
+    // Invalid request (-32600)
+    expect(send(server, [1, 2, 3])).toMatchObject({ id: null, error: { code: -32600 } });
+    expect(send(server, { jsonrpc: '1.0', id: 4, method: 'ping' })).toMatchObject({ id: 4, error: { code: -32600 } });
+
+    // Unknown method (-32601)
+    expect(send(server, { jsonrpc: '2.0', id: 5, method: 'resources/list' })).toMatchObject({
+      id: 5,
+      error: { code: -32601 },
+    });
+
+    // Unknown tool / invalid params (-32602)
+    expect(callTool(server, 'does_not_exist', {}, 6)).toMatchObject({
+      id: 6,
+      error: { code: -32602 },
+    });
+    expect(
+      send(server, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'scan_summary', arguments: [] } }),
+    ).toMatchObject({ id: 7, error: { code: -32602 } });
+  });
+});
+
+describe('MCP tools', () => {
+  it('serves scan_summary, list_symbols, symbol_usages, and list_findings', () => {
+    const server = createMcpServer({ directory: basic });
+    const inventory = scan(basic);
+
+    const summary = parseToolResult<{
+      snapshotId: string;
+      completeness: string;
+      analyzedFiles: number;
+      excludedFiles: number;
+      symbolCount: number;
+      referenceCount: number;
+      directCallSites: number;
+      findings: { noReferencesFound: number; exportedWithoutLocalUsage: number };
+      diagnosticsCount: number;
+      diagnosticsByCode: Record<string, number>;
+      limitations: string[];
+    }>(server, 'scan_summary');
+    expect(summary).toEqual({
+      snapshotId: inventory.snapshotId,
+      completeness: 'complete',
+      analyzedFiles: 4,
+      excludedFiles: 0,
+      symbolCount: inventory.symbols.length,
+      referenceCount: inventory.references.length,
+      directCallSites: inventory.references.filter((ref) => ref.kind === 'call').length,
+      findings: { noReferencesFound: 2, exportedWithoutLocalUsage: 2 },
+      diagnosticsCount: 0,
+      diagnosticsByCode: {},
+      limitations: inventory.limitations,
+    });
+
+    // Partial scan diagnostics breakdown via directory override.
+    const edgeSummary = parseToolResult<{
+      completeness: string;
+      diagnosticsCount: number;
+      diagnosticsByCode: Record<string, number>;
+    }>(server, 'scan_summary', { directory: edge });
+    expect(edgeSummary.completeness).toBe('partial');
+    expect(edgeSummary.diagnosticsCount).toBeGreaterThan(0);
+    expect(Object.keys(edgeSummary.diagnosticsByCode).length).toBeGreaterThan(0);
+
+    // list_symbols with filters and limit.
+    const allSymbols = parseToolResult<{
+      snapshotId: string;
+      total: number;
+      returned: number;
+      symbols: { name: string; kind: string; scope: string; location: { file: string }; exportedAs: string[] }[];
+    }>(server, 'list_symbols', {
+      query: 'NORM',
+      kind: 'function',
+      file: 'definitions.ts',
+      scope: 'production',
+      exportedOnly: true,
+    });
+    expect(allSymbols.snapshotId).toBe(inventory.snapshotId);
+    expect(allSymbols.total).toBe(1);
+    expect(allSymbols.returned).toBe(1);
+    expect(allSymbols.symbols[0]?.name).toBe('normalize');
+
+    const limited = parseToolResult<{ total: number; returned: number; symbols: unknown[] }>(server, 'list_symbols', {
+      limit: 2,
+    });
+    expect(limited.total).toBe(inventory.symbols.length);
+    expect(limited.returned).toBe(2);
+    expect(limited.symbols).toHaveLength(2);
+
+    // symbol_usages
+    const usageResult = parseToolResult<{
+      snapshotId: string;
+      completeness: string;
+      diagnostics: unknown[];
+      usage: ReturnType<typeof usages>;
+    }>(server, 'symbol_usages', { symbol: 'normalize' });
+    expect(usageResult.snapshotId).toBe(inventory.snapshotId);
+    expect(usageResult.usage).toEqual(usages(inventory, 'normalize'));
+
+    // list_findings unfiltered and filtered by kind
+    const allFindings = parseToolResult<{
+      snapshotId: string;
+      total: number;
+      returned: number;
+      findings: {
+        symbolId: string;
+        kind: string;
+        symbol: { name: string; kind: string; location: { file: string }; scope: string; exportedAs: string[] };
+      }[];
+    }>(server, 'list_findings');
+    expect(allFindings.total).toBe(4);
+    expect(allFindings.returned).toBe(4);
+    expect(allFindings.findings[0]?.symbol).toMatchObject({
+      name: expect.any(String),
+      kind: expect.any(String),
+      location: { file: expect.any(String) },
+      scope: expect.any(String),
+      exportedAs: expect.any(Array),
+    });
+
+    const exportedOnlyFindings = parseToolResult<{ total: number; findings: { kind: string }[] }>(
+      server,
+      'list_findings',
+      { kind: 'exported-without-local-usage', limit: 1 },
+    );
+    expect(exportedOnlyFindings.total).toBe(2);
+    expect(exportedOnlyFindings.findings).toHaveLength(1);
+    expect(exportedOnlyFindings.findings[0]?.kind).toBe('exported-without-local-usage');
+  });
+
+  it('serves callers and callees with optional maxDepth', () => {
+    const server = createMcpServer({ directory: callGraphFixture });
+
+    const callersAll = parseToolResult<{
+      kind: string;
+      direction: string;
+      maxDepth: number | null;
+      nodes: { id: string; depth: number; symbol: { name: string } | null }[];
+      truncated: boolean;
+    }>(server, 'callers', { symbol: 'leaf' });
+    expect(callersAll.kind).toBe('call-graph');
+    expect(callersAll.direction).toBe('callers');
+    expect(callersAll.maxDepth).toBeNull();
+    expect(callersAll.nodes.length).toBeGreaterThan(1);
+
+    const callersDepth1 = parseToolResult<{ maxDepth: number; truncated: boolean; nodes: { depth: number }[] }>(
+      server,
+      'callers',
+      { symbol: 'leaf', maxDepth: 1 },
+    );
+    expect(callersDepth1.maxDepth).toBe(1);
+    expect(callersDepth1.truncated).toBe(true);
+    expect(callersDepth1.nodes.every((node) => node.depth <= 1)).toBe(true);
+
+    const calleesResult = parseToolResult<{
+      kind: string;
+      direction: string;
+      nodes: { symbol: { name: string } | null }[];
+    }>(server, 'callees', { symbol: 'Screen', maxDepth: 2 });
+    expect(calleesResult.kind).toBe('call-graph');
+    expect(calleesResult.direction).toBe('callees');
+    expect(calleesResult.nodes.map((node) => node.symbol?.name)).toContain('Widget');
+  });
+
+  it('serves reachability and entry_path with explicit args, framework/package flags, and config fallback', () => {
+    const server = createMcpServer({ directory: basic });
+
+    const reach = parseToolResult<{
+      entries: string[];
+      declarations: { name: string; status: string }[];
+    }>(server, 'reachability', { entries: ['app.ts'] });
+    expect(reach.entries).toEqual(['app.ts']);
+    expect(reach.declarations.find((d) => d.name === 'normalize')?.status).toBe('reachable');
+    expect(reach.declarations.find((d) => d.name === 'unused')?.status).toBe('no-known-path');
+
+    const pathHit = parseToolResult<{
+      kind: string;
+      target: { name: string };
+      path: { id: string }[] | null;
+    }>(server, 'entry_path', { symbol: 'normalize', entries: ['app.ts'] });
+    expect(pathHit.kind).toBe('entry-path');
+    expect(pathHit.target.name).toBe('normalize');
+    expect(pathHit.path?.[0]?.id).toBe('module:app.ts');
+
+    const pathMiss = parseToolResult<{ path: unknown }>(server, 'entry_path', {
+      symbol: 'unused',
+      entries: ['app.ts'],
+    });
+    expect(pathMiss.path).toBeNull();
+
+    // Package entries + entryExports
+    const pkgReach = parseToolResult<{ entrySymbols?: string[] }>(server, 'reachability', {
+      directory: entryExports,
+      packageEntries: true,
+      entryExports: true,
+    });
+    expect(pkgReach.entrySymbols?.length).toBeGreaterThan(0);
+
+    // Next.js App Router entries
+    const nextReach = parseToolResult<{ entries: string[] }>(server, 'reachability', {
+      directory: nextApp,
+      nextApp: true,
+    });
+    expect(nextReach.entries.length).toBeGreaterThan(0);
+
+    // includeReads option
+    const readsReach = parseToolResult<{ declarations: { name: string; status: string }[] }>(server, 'reachability', {
+      directory: reachabilityReads,
+      entries: ['main.ts'],
+      includeReads: true,
+    });
+    expect(readsReach.declarations.find((d) => d.name === 'handleItem')?.status).toBe('reachable');
+
+    // Fallback to code-inventory.json entry defaults when no entry args are passed
+    const configuredDir = copyFixture(basic, 'mcp-config-');
+    writeFileSync(join(configuredDir, 'code-inventory.json'), JSON.stringify({ entries: ['app.ts'] }));
+    const configuredServer = createMcpServer({ directory: configuredDir });
+    const configReach = parseToolResult<{ entries: string[] }>(configuredServer, 'reachability');
+    expect(configReach.entries).toEqual(['app.ts']);
+    const configPath = parseToolResult<{ entries: string[]; path: { id: string }[] | null }>(
+      configuredServer,
+      'entry_path',
+      { symbol: 'normalize' },
+    );
+    expect(configPath.entries).toEqual(['app.ts']);
+    expect(configPath.path).not.toBeNull();
+  });
+
+  it('caches snapshots in memory until refresh: true and defaults change_impact refresh to true', () => {
+    const dir = copyFixture(basic, 'mcp-cache-');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+    git('init', '--quiet');
+    git('add', '--', '.');
+    const base = git('write-tree');
+
+    const server = createMcpServer({ directory: dir });
+    const first = parseToolResult<{ snapshotId: string; symbolCount: number }>(server, 'scan_summary');
+
+    // Edit file on disk without refresh -> cached snapshotId is reused.
+    const definitions = join(dir, 'definitions.ts');
+    writeFileSync(
+      definitions,
+      readFileSync(definitions, 'utf8').replace('value.trim()', 'value.trimEnd()') +
+        '\nexport function addedLater(): number { return 42; }\n',
+    );
+    const cached = parseToolResult<{ snapshotId: string; symbolCount: number }>(server, 'scan_summary');
+    expect(cached.snapshotId).toBe(first.snapshotId);
+    expect(cached.symbolCount).toBe(first.symbolCount);
+
+    // change_impact with explicit refresh: false uses the cached snapshot (does not yet see addedLater).
+    const staleImpact = parseToolResult<{ snapshotId: string; changes: { symbol: { name: string } }[] }>(
+      server,
+      'change_impact',
+      { base, refresh: false },
+    );
+    expect(staleImpact.snapshotId).toBe(first.snapshotId);
+
+    // change_impact with default refresh (true) rescans and updates cache so new edits are seen immediately.
+    const freshImpact = parseToolResult<{
+      kind: string;
+      snapshotId: string;
+      changes: { symbol: { name: string } }[];
+    }>(server, 'change_impact', { base });
+    expect(freshImpact.kind).toBe('change-impact');
+    expect(freshImpact.snapshotId).not.toBe(first.snapshotId);
+    expect(freshImpact.changes.map((c) => c.symbol.name)).toContain('normalize');
+    expect(freshImpact.changes.map((c) => c.symbol.name)).toContain('addedLater');
+
+    // Subsequent scan_summary without refresh now sees the updated cached snapshot; refresh: true works too.
+    const afterCache = parseToolResult<{ snapshotId: string; symbolCount: number }>(server, 'scan_summary');
+    expect(afterCache.snapshotId).toBe(freshImpact.snapshotId);
+    expect(afterCache.symbolCount).toBe(first.symbolCount + 1);
+
+    writeFileSync(
+      definitions,
+      readFileSync(definitions, 'utf8') + 'export function anotherFn(): number { return 7; }\n',
+    );
+    const refreshed = parseToolResult<{ snapshotId: string; symbolCount: number }>(server, 'scan_summary', {
+      refresh: true,
+    });
+    expect(refreshed.snapshotId).not.toBe(afterCache.snapshotId);
+    expect(refreshed.symbolCount).toBe(first.symbolCount + 2);
+  });
+
+  it('returns isError: true for tool argument and execution errors', () => {
+    const dir = makeTempDir('mcp-errors-');
+    writeFileSync(join(dir, 'a.ts'), 'export function dup() { return 1; }\n');
+    writeFileSync(join(dir, 'b.ts'), 'export function dup() { return 2; }\n');
+    const server = createMcpServer({ directory: dir });
+
+    // Unknown symbol
+    const unknown = callTool(server, 'symbol_usages', { symbol: 'nonexistent' });
+    expect(unknown.result?.isError).toBe(true);
+    expect(unknown.result?.content[0]?.text).toContain('Symbol not found');
+
+    // Ambiguous symbol
+    const ambiguous = callTool(server, 'symbol_usages', { symbol: 'dup' });
+    expect(ambiguous.result?.isError).toBe(true);
+    expect(ambiguous.result?.content[0]?.text).toContain('Ambiguous symbol dup');
+
+    // Missing required argument
+    const missingSymbol = callTool(server, 'callers', {});
+    expect(missingSymbol.result?.isError).toBe(true);
+    expect(missingSymbol.result?.content[0]?.text).toContain('symbol');
+
+    const missingBase = callTool(server, 'change_impact', {});
+    expect(missingBase.result?.isError).toBe(true);
+    expect(missingBase.result?.content[0]?.text).toContain('base');
+
+    // Invalid option values
+    const badKind = callTool(server, 'list_symbols', { kind: 'variable' });
+    expect(badKind.result?.isError).toBe(true);
+
+    const badDepth = callTool(server, 'callers', { symbol: 'dup', maxDepth: -1 });
+    expect(badDepth.result?.isError).toBe(true);
+
+    // Reachability with no entries and no config
+    const noEntries = callTool(server, 'reachability', {});
+    expect(noEntries.result?.isError).toBe(true);
+    expect(noEntries.result?.content[0]?.text).toContain('entry');
+  });
+});
+
+describe('CLI mcp subcommand (stdio end-to-end)', () => {
+  it('speaks newline-delimited JSON-RPC over stdio with empty stderr', async () => {
+    const child = spawn(process.execPath, ['--max-old-space-size=2048', cli, 'mcp', basic], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+
+    const requests = [
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'e2e', version: '1.0' } },
+      }),
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+      JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'scan_summary', arguments: {} } }),
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'symbol_usages', arguments: { symbol: 'normalize' } },
+      }),
+    ];
+
+    // Send a mix of CRLF and chunked lines to exercise framing.
+    const payload =
+      requests[0] + '\r\n' + requests[1] + '\n' + requests[2] + '\n' + requests[3] + '\r\n' + requests[4] + '\n';
+    const splitPoint = Math.floor(payload.length / 2);
+    child.stdin.write(payload.slice(0, splitPoint));
+    child.stdin.end(payload.slice(splitPoint));
+
+    const exitCode = await new Promise<number | null>((resolveExit, rejectExit) => {
+      child.on('error', rejectExit);
+      child.on('close', (code) => resolveExit(code));
+    });
+
+    expect(exitCode).toBe(0);
+    expect(stderr).toBe('');
+
+    const lines = stdout.trim().split('\n');
+    expect(lines).toHaveLength(4);
+    const messages = lines.map((line) => JSON.parse(line) as { id: number; result: Record<string, unknown> });
+    expect(messages.map((m) => m.id)).toEqual([1, 2, 3, 4]);
+    expect(messages[0]?.result).toMatchObject({
+      protocolVersion: '2025-03-26',
+      serverInfo: { name: 'code-inventory', version: manifest.version },
+    });
+    expect((messages[1]?.result.tools as unknown[]).length).toBe(9);
+
+    const summaryText = (messages[2]?.result.content as { text: string }[])[0]!.text;
+    const summaryData = JSON.parse(summaryText) as { analyzedFiles: number; completeness: string };
+    expect(summaryData.analyzedFiles).toBe(4);
+    expect(summaryData.completeness).toBe('complete');
+
+    const usageText = (messages[3]?.result.content as { text: string }[])[0]!.text;
+    const usageData = JSON.parse(usageText) as { usage: { symbol: { name: string }; counts: { references: number } } };
+    expect(usageData.usage.symbol.name).toBe('normalize');
+    expect(usageData.usage.counts.references).toBe(9);
+  });
+
+  it('prints help for mcp subcommand and main CLI, and scans ./mcp as a directory', () => {
+    const mcpHelp = spawnSync(process.execPath, ['--max-old-space-size=2048', cli, 'mcp', '--help'], {
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    expect(mcpHelp.status).toBe(0);
+    expect(mcpHelp.stderr).toBe('');
+    expect(mcpHelp.stdout).toContain('Usage: code-inventory mcp');
+
+    const mainHelp = spawnSync(process.execPath, ['--max-old-space-size=2048', cli, '--help'], {
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    expect(mainHelp.status).toBe(0);
+    expect(mainHelp.stdout).toContain('code-inventory mcp');
+
+    const parentDir = makeTempDir('mcp-dir-scan-');
+    const mcpSubdir = join(parentDir, 'mcp');
+    cpSync(basic, mcpSubdir, { recursive: true });
+    const scanDir = spawnSync(process.execPath, ['--max-old-space-size=2048', cli, './mcp'], {
+      cwd: parentDir,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    expect(scanDir.status).toBe(0);
+    expect(scanDir.stdout).toContain('Code inventory: 4 analyzed files');
+  });
+});

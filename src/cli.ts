@@ -1,31 +1,18 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
-import {
-  callees,
-  callers,
-  callGraphText,
-  diffInventories,
-  diffMarkdown,
-  diffText,
-  entryPath,
-  loadConfig,
-  workspaceEntries,
-  nextAppEntries,
-  nextRouteEntries,
-  packageEntries,
-  reachability,
-  scan,
-  markdown,
-  summary,
-  usages,
-  usageText,
-  type Inventory,
-} from './index.ts';
-
+import { callees, callers } from './call-graph.ts';
 import { changeImpact, changeImpactMarkdown, changeImpactText } from './change-impact.ts';
-import { selectSymbol } from './query.ts';
-import { entryPathText, reachabilityText } from './report.ts';
+import { scan } from './compiler.ts';
+import { loadConfig } from './config.ts';
+import { diffInventories, diffMarkdown, diffText } from './diff.ts';
+import type { Inventory } from './model.ts';
+import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
+import { packageEntries, workspaceEntries } from './package-entries.ts';
+import type { ScanOptions } from './projects.ts';
+import { selectSymbol, usages } from './query.ts';
+import { entryPath, reachability } from './reachability.ts';
+import { callGraphText, entryPathText, markdown, reachabilityText, summary, usageText } from './report.ts';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -86,8 +73,64 @@ function loadInventory(filePath: string): Inventory {
   return data as unknown as Inventory;
 }
 
+/** Start the read-only MCP stdio server for `code-inventory mcp [directory] [...]`. */
+async function runMcpCli(args: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      config: { type: 'string' },
+      'no-config': { type: 'boolean' },
+      project: { type: 'string', multiple: true },
+      exclude: { type: 'string', multiple: true },
+      test: { type: 'string', multiple: true },
+      tooling: { type: 'string', multiple: true },
+      production: { type: 'string', multiple: true },
+      help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.help) {
+    process.stdout.write(
+      'Usage: code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob]\n' +
+        'Start a read-only Model Context Protocol (MCP) server over stdio.\n',
+    );
+    return;
+  }
+  if (positionals.length > 1) throw new Error('Provide at most one directory.');
+  if (values.config !== undefined && values['no-config']) {
+    throw new Error('--config cannot be combined with --no-config.');
+  }
+  const directory = positionals[0] ?? '.';
+  const loadedConfig = values['no-config']
+    ? null
+    : values.config !== undefined
+      ? (loadConfig(directory, values.config)?.config ?? null)
+      : (loadConfig(directory)?.config ?? null);
+  const scanOptions: ScanOptions = {};
+  if (values.project !== undefined) scanOptions.projects = values.project;
+  if (values.exclude !== undefined) scanOptions.exclude = values.exclude;
+  if (values.test !== undefined || values.tooling !== undefined || values.production !== undefined) {
+    scanOptions.scopes = {
+      ...(values.test !== undefined ? { test: values.test } : {}),
+      ...(values.tooling !== undefined ? { tooling: values.tooling } : {}),
+      ...(values.production !== undefined ? { production: values.production } : {}),
+    };
+  }
+  const { runMcpStdio } = await import('./mcp.ts');
+  runMcpStdio({
+    directory,
+    config: loadedConfig,
+    ...(values['no-config'] ? { noConfig: true } : {}),
+    scanOptions,
+  });
+}
+
 /** Run a read-only scan; output files must be new paths to avoid overwriting user work. */
-function main(): void {
+async function main(): Promise<void> {
+  if (process.argv[2] === 'mcp') {
+    await runMcpCli(process.argv.slice(3));
+    return;
+  }
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -123,7 +166,8 @@ function main(): void {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
+      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
+        '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob]\n',
     );
     return;
   }
@@ -391,7 +435,7 @@ function main(): void {
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   process.stderr.write(`code-inventory: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;

@@ -41,6 +41,7 @@ The lines that follow identify each reference by file, line, column, kind, and s
 | How do I query a saved snapshot?      | `node dist/cli.js --from inventory.json --symbol normalize`                  |
 | How do I compare two snapshots?       | `node dist/cli.js --diff before.json --from after.json --format markdown`    |
 | How do I scan one TypeScript project? | `node dist/cli.js . --project tsconfig.build.json`                           |
+| How do I expose tools to AI agents?   | `node dist/cli.js mcp test/fixtures/basic`                                   |
 
 In a Git checkout, run `npx code-inventory . --changed-since main` to see the declarations touched by tracked
 source changes, their exports, and references grouped by caller or test file. Deleted files and removed base lines
@@ -69,6 +70,25 @@ For scripts that save JSON, see the [0.x report compatibility rules](docs/refere
 
 Check diagnostics before interpreting counts. Call sites measure source occurrences. Runtime dispatch, callbacks, and external consumers can introduce paths the scanner cannot see. Review declarations with no known path before considering removal.
 
+## Use as an MCP server
+
+Start a zero-dependency [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server over stdio so coding agents (such as Claude Code, Cursor, and other MCP clients) can query static analysis results directly:
+
+```json
+{
+  "mcpServers": {
+    "code-inventory": {
+      "command": "npx",
+      "args": ["-y", "code-inventory", "mcp", "."]
+    }
+  }
+}
+```
+
+The server accepts optional `--config`, `--no-config`, `--project`, `--exclude`, `--test`, `--tooling`, and `--production` flags, reads files without executing project code (only `change_impact` invokes `git`), and keeps an in-memory inventory snapshot cached per `(directory, scanOptions)` across tool calls. Pass `refresh: true` to any tool after editing files (`change_impact` defaults `refresh` to `true`).
+
+Exposed read-only tools: `scan_summary`, `list_symbols`, `symbol_usages`, `list_findings`, `callers`, `callees`, `reachability`, `entry_path`, and `change_impact`. See the [MCP server reference](docs/reference.html#mcp) for full tool arguments.
+
 ## Use the library
 
 From an ES module in a project with the package installed:
@@ -82,7 +102,7 @@ const usage = usages(inventory, 'normalize');
 const paths = reachability(inventory, ['app.ts']);
 ```
 
-The package also exports `loadConfig`, `findings`, `callers`, `callees`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `nextAppEntries`, `entryPath`, `changeImpact`, `diffInventories`, `summary`, `usageText`, `callGraphText`, `diffText`, `markdown`, `changeImpactMarkdown`, and `diffMarkdown`.
+The package also exports `loadConfig`, `createMcpServer`, `findings`, `callers`, `callees`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `nextAppEntries`, `entryPath`, `changeImpact`, `diffInventories`, `summary`, `usageText`, `callGraphText`, `diffText`, `markdown`, `changeImpactMarkdown`, and `diffMarkdown`.
 
 ## Documentation website
 
