@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import {
+  entryPath,
   workspaceEntries,
   nextRouteEntries,
   packageEntries,
@@ -11,16 +12,78 @@ import {
   summary,
   usages,
   usageText,
+  type Inventory,
 } from './index.ts';
 
 import { changeImpact, changeImpactText } from './change-impact.ts';
-import { reachabilityText } from './report.ts';
+import { selectSymbol } from './query.ts';
+import { entryPathText, reachabilityText } from './report.ts';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Read and validate a saved schemaVersion 1 full inventory snapshot. */
+function loadInventory(filePath: string): Inventory {
+  let raw: string;
+  try {
+    raw = readFileSync(filePath, 'utf8');
+  } catch (error) {
+    throw new Error(
+      `Could not read inventory file ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(`Invalid JSON in ${filePath}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!isRecord(data)) {
+    throw new Error(`${filePath} is not a code-inventory snapshot object.`);
+  }
+  if (typeof data.kind === 'string') {
+    throw new Error(`${filePath} is a "${data.kind}" report, not a full inventory snapshot.`);
+  }
+  if ('usage' in data && !('files' in data)) {
+    throw new Error(`${filePath} is a symbol usage report, not a full inventory snapshot.`);
+  }
+  if ('reached' in data && 'declarations' in data && !('files' in data)) {
+    throw new Error(`${filePath} is an entry reachability report, not a full inventory snapshot.`);
+  }
+  if (data.schemaVersion !== 1) {
+    throw new Error(
+      data.schemaVersion === undefined
+        ? `${filePath} is missing schemaVersion; expected a schemaVersion 1 full inventory.`
+        : `Unsupported schemaVersion ${String(data.schemaVersion)} in ${filePath}; expected 1.`,
+    );
+  }
+  if (!isRecord(data.analyzer) || data.analyzer.name !== 'code-inventory') {
+    throw new Error(`${filePath} is not a full code-inventory snapshot (missing analyzer.name "code-inventory").`);
+  }
+  if (typeof data.snapshotId !== 'string') {
+    throw new Error(`${filePath} is missing a valid snapshotId.`);
+  }
+  if (data.completeness !== 'complete' && data.completeness !== 'partial') {
+    throw new Error(`${filePath} has an invalid completeness value.`);
+  }
+  if (!isRecord(data.config)) {
+    throw new Error(`${filePath} is missing a valid config object.`);
+  }
+  for (const key of ['files', 'symbols', 'references', 'modules', 'exports', 'diagnostics', 'limitations'] as const) {
+    if (!Array.isArray(data[key])) {
+      throw new Error(`${filePath} is not a full inventory snapshot (missing "${key}" array).`);
+    }
+  }
+  return data as unknown as Inventory;
+}
 
 /** Run a read-only scan; output files must be new paths to avoid overwriting user work. */
 function main(): void {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
+      from: { type: 'string' },
       'workspace-entries': { type: 'boolean' },
       'next-routes': { type: 'boolean' },
       'package-entries': { type: 'boolean' },
@@ -28,6 +91,7 @@ function main(): void {
       'entry-glob': { type: 'string', multiple: true },
       'entry-symbol': { type: 'string', multiple: true },
       entry: { type: 'string', multiple: true },
+      path: { type: 'string' },
       project: { type: 'string', multiple: true },
       exclude: { type: 'string', multiple: true },
       test: { type: 'string', multiple: true },
@@ -43,12 +107,18 @@ function main(): void {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
+      'Usage: code-inventory [directory] [--from inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--path name-or-id] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
     );
     return;
   }
   if (positionals.length > 1) throw new Error('Provide at most one directory.');
   if (!['summary', 'json', 'markdown'].includes(values.format)) throw new Error(`Unknown format: ${values.format}`);
+  const scanOptions = values.project || values.exclude || values.test || values.tooling || values.production;
+  if (values.from !== undefined && scanOptions) {
+    throw new Error(
+      '--from cannot be combined with scan options (--project, --exclude, --test, --tooling, --production).',
+    );
+  }
   const directory = positionals[0] ?? '.';
   const fileEntryQuery =
     values.entry ||
@@ -57,18 +127,36 @@ function main(): void {
     values['workspace-entries'] ||
     values['next-routes'];
   const entryQuery = fileEntryQuery || values['entry-symbol'] || values['entry-exports'];
-  if (values.symbol && entryQuery) throw new Error('Select either entry points or --symbol.');
-  if (values.symbol && values.format === 'markdown') throw new Error('--symbol supports summary and json formats.');
+  if (values.path !== undefined && values.symbol !== undefined) {
+    throw new Error('Select either --path or --symbol.');
+  }
+  if (values.symbol !== undefined && entryQuery) throw new Error('Select either entry points or --symbol.');
+  if (values.symbol !== undefined && values.format === 'markdown') {
+    throw new Error('--symbol supports summary and json formats.');
+  }
   const base = values['changed-since'];
-  if (base !== undefined && (entryQuery || values.symbol !== undefined || values.format === 'markdown'))
+  if (
+    base !== undefined &&
+    (entryQuery || values.symbol !== undefined || values.path !== undefined || values.format === 'markdown')
+  ) {
     throw new Error('--changed-since is summary and json formats as a standalone query.');
+  }
+  if (values.path !== undefined && !entryQuery) {
+    throw new Error('Select at least one entry point when using --path.');
+  }
+  if (values.path !== undefined && values.format === 'markdown') {
+    throw new Error('--path supports summary and json formats.');
+  }
   if (values['entry-exports'] && !fileEntryQuery)
     throw new Error('Select at least one entry file when using --entry-exports.');
-  const inventory = scan(directory, {
-    projects: values.project ?? [],
-    exclude: values.exclude ?? [],
-    scopes: { test: values.test ?? [], tooling: values.tooling ?? [], production: values.production ?? [] },
-  });
+  const inventory =
+    values.from !== undefined
+      ? loadInventory(values.from)
+      : scan(directory, {
+          projects: values.project ?? [],
+          exclude: values.exclude ?? [],
+          scopes: { test: values.test ?? [], tooling: values.tooling ?? [], production: values.production ?? [] },
+        });
   let output: string;
   if (base !== undefined) {
     const report = changeImpact(directory, base, inventory);
@@ -90,29 +178,54 @@ function main(): void {
         })
       : null;
     if (paths && origins.length) paths.entryOrigins = origins;
-    const selected = values.symbol ? usages(inventory, values.symbol) : null;
-    output =
-      values.format === 'json'
-        ? JSON.stringify(
-            selected
-              ? {
-                  schemaVersion: inventory.schemaVersion,
-                  snapshotId: inventory.snapshotId,
-                  completeness: inventory.completeness,
-                  diagnostics: inventory.diagnostics,
-                  usage: selected,
-                }
-              : (paths ?? inventory),
-            null,
-            2,
-          ) + '\n'
-        : paths
-          ? reachabilityText(paths, values.format === 'markdown')
-          : selected
-            ? usageText(selected) + `Analysis: ${inventory.completeness}; ${inventory.diagnostics.length} diagnostics\n`
-            : values.format === 'markdown'
-              ? markdown(inventory)
-              : summary(inventory);
+    if (values.path !== undefined && paths) {
+      const target = selectSymbol(inventory, values.path);
+      const found = entryPath(paths, target.id);
+      output =
+        values.format === 'json'
+          ? JSON.stringify(
+              {
+                schemaVersion: inventory.schemaVersion,
+                kind: 'entry-path',
+                snapshotId: paths.snapshotId,
+                completeness: paths.completeness,
+                diagnostics: paths.diagnostics,
+                entries: paths.entries,
+                ...(paths.entrySymbols?.length ? { entrySymbols: paths.entrySymbols } : {}),
+                ...(paths.entryOrigins?.length ? { entryOrigins: paths.entryOrigins } : {}),
+                target,
+                path: found,
+              },
+              null,
+              2,
+            ) + '\n'
+          : entryPathText(paths, target, found);
+    } else {
+      const selected = values.symbol !== undefined ? usages(inventory, values.symbol) : null;
+      output =
+        values.format === 'json'
+          ? JSON.stringify(
+              selected
+                ? {
+                    schemaVersion: inventory.schemaVersion,
+                    snapshotId: inventory.snapshotId,
+                    completeness: inventory.completeness,
+                    diagnostics: inventory.diagnostics,
+                    usage: selected,
+                  }
+                : (paths ?? inventory),
+              null,
+              2,
+            ) + '\n'
+          : paths
+            ? reachabilityText(paths, values.format === 'markdown')
+            : selected
+              ? usageText(selected) +
+                `Analysis: ${inventory.completeness}; ${inventory.diagnostics.length} diagnostics\n`
+              : values.format === 'markdown'
+                ? markdown(inventory)
+                : summary(inventory);
+    }
   }
   if (values.output) writeFileSync(values.output, output, { flag: 'wx' });
   else process.stdout.write(output);

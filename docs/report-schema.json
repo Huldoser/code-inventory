@@ -13,6 +13,9 @@
     },
     {
       "$ref": "#/definitions/impactReport"
+    },
+    {
+      "$ref": "#/definitions/pathReport"
     }
   ],
   "definitions": {
@@ -423,6 +426,52 @@
         }
       }
     },
+    "reachedNode": {
+      "type": "object",
+      "required": ["id", "via"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "via": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": ["from", "kind", "location"],
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": ["import", "export", "dynamic-import", "require", "call", "construct", "jsx"]
+                },
+                "location": {
+                  "$ref": "#/definitions/location"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "entryOrigin": {
+      "type": "object",
+      "required": ["file", "manifest", "field"],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "manifest": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        }
+      }
+    },
     "entryReport": {
       "type": "object",
       "required": ["snapshotId", "completeness", "diagnostics", "entries", "reached", "declarations", "limitations"],
@@ -454,35 +503,7 @@
         "reached": {
           "type": "array",
           "items": {
-            "type": "object",
-            "required": ["id", "via"],
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "via": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "required": ["from", "kind", "location"],
-                    "properties": {
-                      "from": {
-                        "type": "string"
-                      },
-                      "kind": {
-                        "enum": ["import", "export", "dynamic-import", "require", "call", "construct", "jsx"]
-                      },
-                      "location": {
-                        "$ref": "#/definitions/location"
-                      }
-                    }
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            }
+            "$ref": "#/definitions/reachedNode"
           }
         },
         "declarations": {
@@ -515,20 +536,67 @@
         "entryOrigins": {
           "type": "array",
           "items": {
-            "type": "object",
-            "required": ["file", "manifest", "field"],
-            "properties": {
-              "file": {
-                "type": "string"
-              },
-              "manifest": {
-                "type": "string"
-              },
-              "field": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/definitions/entryOrigin"
           }
+        }
+      }
+    },
+    "pathReport": {
+      "type": "object",
+      "required": ["schemaVersion", "kind", "snapshotId", "completeness", "diagnostics", "entries", "target", "path"],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "entry-path"
+        },
+        "snapshotId": {
+          "type": "string"
+        },
+        "completeness": {
+          "enum": ["complete", "partial"]
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/diagnostic"
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "entrySymbols": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "entryOrigins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/entryOrigin"
+          }
+        },
+        "target": {
+          "$ref": "#/definitions/symbol"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/reachedNode"
+              },
+              "minItems": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
