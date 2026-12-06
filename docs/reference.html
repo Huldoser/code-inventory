@@ -53,11 +53,12 @@
           <dt><code>--from inventory-json</code></dt>
           <dd>
             Load a previously saved <code>schemaVersion</code> 1 full inventory JSON file and run queries
-            (<code>--symbol</code>, entry reachability, <code>--path</code>, <code>--changed-since</code>, summary,
-            Markdown, JSON, and <code>--strict</code>) without rescanning source files. Cannot be combined with
-            scan-time options (<code>--project</code>, <code>--exclude</code>, <code>--test</code>,
-            <code>--tooling</code>, <code>--production</code>). When used without <code>--package-entries</code>,
-            <code>--workspace-entries</code>, or <code>--changed-since</code>, the workspace directory is not read.
+            (<code>--symbol</code>, <code>--callers</code>, <code>--callees</code>, entry reachability,
+            <code>--path</code>, <code>--changed-since</code>, summary, Markdown, JSON, and <code>--strict</code>)
+            without rescanning source files. Cannot be combined with scan-time options (<code>--project</code>,
+            <code>--exclude</code>, <code>--test</code>, <code>--tooling</code>, <code>--production</code>). When used
+            without <code>--package-entries</code>, <code>--workspace-entries</code>, or <code>--changed-since</code>,
+            the workspace directory is not read.
           </dd>
           <dt><code>--project config</code></dt>
           <dd>
@@ -73,6 +74,23 @@
           </dd>
           <dt><code>--symbol name-or-id</code></dt>
           <dd>Query one declaration by exact unique name or snapshot ID. Supports summary and JSON.</dd>
+          <dt><code>--callers name-or-id</code>, <code>--callees name-or-id</code></dt>
+          <dd>
+            Traverse transitive resolved calls, constructions, and JSX elements to (<code>--callers</code>) or from
+            (<code>--callees</code>) one declaration, selected by exact unique name or snapshot ID. Top-level module
+            call sites appear as terminal <code>module:&lt;file&gt;</code> caller nodes with <code>symbol: null</code>.
+            Non-invocation references (<code>read</code>, <code>type</code>, <code>import</code>, <code>reexport</code>)
+            are not traversed. Mutually exclusive with each other and cannot be combined with entry options,
+            <code>--symbol</code>, <code>--path</code>, or <code>--changed-since</code>. Supports summary and JSON
+            output.
+          </dd>
+          <dt><code>--depth n</code></dt>
+          <dd>
+            Limit <code>--callers</code> or <code>--callees</code> traversal to at most <code>n</code> hops
+            (non-negative integer; <code>0</code> returns only the root target with no nodes, <code>1</code> returns
+            direct callers or callees). Requires <code>--callers</code> or <code>--callees</code>. When deeper reachable
+            nodes exist beyond the limit, the JSON report sets <code>truncated: true</code>.
+          </dd>
           <dt><code>--changed-since revision</code></dt>
           <dd>
             Compare a local Git revision directly with the tracked working tree under the scan root, including staged
@@ -266,21 +284,30 @@
           limitations. An entry-path query (<code>--path</code>) returns <code>schemaVersion</code> 1, <code>kind</code>
           <code>entry-path</code>, the selected entry metadata, the resolved <code>target</code> symbol, and
           <code>path</code> (an ordered array of reached nodes from an entry to the target, or <code>null</code> when
-          unreached).
+          unreached). A call-graph query (<code>--callers</code> or <code>--callees</code>) returns
+          <code>schemaVersion</code> 1, <code>kind</code> <code>call-graph</code>, <code>direction</code> (<code
+            >callers</code
+          >
+          or <code>callees</code>), <code>target</code>, <code>maxDepth</code> (non-negative integer or
+          <code>null</code>), <code>nodes</code> (breadth-first shortest-distance nodes with <code>id</code>,
+          <code>depth</code>, <code>symbol</code>, <code>scope</code>, and <code>via</code> carrying <code>peer</code>,
+          <code>kind</code>, and <code>location</code>), and <code>truncated</code>.
         </p>
         <h2>Consuming the 0.x API</h2>
         <p>
-          The package root exports scan, usages, findings, reachability, packageEntries and entryPath. scan reads a
-          directory synchronously. The other queries operate on its inventory or reachability report, except
-          packageEntries(directory, inventory), which also reads the matching manifest and build configuration.
-          workspaceEntries(directory, inventory) reads <code>package.json</code> <code>workspaces</code> or
-          <code>pnpm-workspace.yaml</code> and returns manifest origins. nextRouteEntries(inventory) returns route files
-          and handler IDs. changeImpact(directory, base, inventory) queries Git against the current matching scan and
-          returns the structured change report. Pass the packageEntries result to reachability. entryPath(report,
-          symbolId) returns the ordered nodes of one shortest path, including the selected file or invocation root and
-          target, or null for an unreached ID. Select the ID with usages. Each non-root node carries the edge kind and
-          source location. summary, usageText, markdown, and changeImpactMarkdown(report, inventory) render display
-          text.
+          The package root exports scan, usages, findings, callers, callees, reachability, packageEntries and entryPath.
+          scan reads a directory synchronously. The other queries operate on its inventory or reachability report,
+          except packageEntries(directory, inventory), which also reads the matching manifest and build configuration.
+          callers(inventory, selector, options?) and callees(inventory, selector, options?) traverse resolved call,
+          construction, and JSX edges in reverse or forward breadth-first order with an optional
+          <code>{ maxDepth }</code> limit. workspaceEntries(directory, inventory) reads <code>package.json</code>
+          <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and returns manifest origins.
+          nextRouteEntries(inventory) returns route files and handler IDs. changeImpact(directory, base, inventory)
+          queries Git against the current matching scan and returns the structured change report. Pass the
+          packageEntries result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest
+          path, including the selected file or invocation root and target, or null for an unreached ID. Select the ID
+          with usages. Each non-root node carries the edge kind and source location. summary, usageText, callGraphText,
+          markdown, and changeImpactMarkdown(report, inventory) render display text.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>
@@ -318,6 +345,15 @@
             <code>target</code> for the resolved declaration and <code>path</code> for one shortest entry-to-target node
             chain (or <code>null</code> when unreached), using the same node shape as <code>reached[]</code> in entry
             reports.
+          </dd>
+          <dt>Call graph query</dt>
+          <dd>
+            Require <code>schemaVersion === 1</code> and <code>kind === 'call-graph'</code>. Check
+            <code>direction</code> (<code>callers</code> or <code>callees</code>), <code>target</code>,
+            <code>maxDepth</code>, <code>truncated</code>, and <code>nodes[]</code>. Each node gives its shortest
+            <code>depth</code>, <code>symbol</code> (or <code>null</code> for a top-level
+            <code>module:&lt;file&gt;</code> caller), <code>scope</code>, and <code>via</code> step (<code>peer</code>,
+            <code>kind</code>, and <code>location</code>).
           </dd>
         </dl>
         <p>

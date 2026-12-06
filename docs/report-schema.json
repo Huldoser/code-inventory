@@ -16,6 +16,9 @@
     },
     {
       "$ref": "#/definitions/pathReport"
+    },
+    {
+      "$ref": "#/definitions/callGraphReport"
     }
   ],
   "definitions": {
@@ -597,6 +600,108 @@
               "type": "null"
             }
           ]
+        }
+      }
+    },
+    "callGraphNode": {
+      "type": "object",
+      "required": ["id", "depth", "symbol", "scope", "via"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "symbol": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/symbol"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "enum": ["production", "test", "tooling"]
+        },
+        "via": {
+          "type": "object",
+          "required": ["peer", "kind", "location"],
+          "properties": {
+            "peer": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": ["call", "construct", "jsx"]
+            },
+            "location": {
+              "$ref": "#/definitions/location"
+            }
+          }
+        }
+      }
+    },
+    "callGraphReport": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "kind",
+        "direction",
+        "snapshotId",
+        "completeness",
+        "diagnostics",
+        "target",
+        "maxDepth",
+        "nodes",
+        "truncated"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "call-graph"
+        },
+        "direction": {
+          "enum": ["callers", "callees"]
+        },
+        "snapshotId": {
+          "type": "string"
+        },
+        "completeness": {
+          "enum": ["complete", "partial"]
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/diagnostic"
+          }
+        },
+        "target": {
+          "$ref": "#/definitions/symbol"
+        },
+        "maxDepth": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/callGraphNode"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
         }
       }
     },

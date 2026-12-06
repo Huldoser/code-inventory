@@ -2,6 +2,9 @@
 import { parseArgs } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
+  callees,
+  callers,
+  callGraphText,
   entryPath,
   workspaceEntries,
   nextRouteEntries,
@@ -92,6 +95,9 @@ function main(): void {
       'entry-symbol': { type: 'string', multiple: true },
       entry: { type: 'string', multiple: true },
       path: { type: 'string' },
+      callers: { type: 'string' },
+      callees: { type: 'string' },
+      depth: { type: 'string' },
       project: { type: 'string', multiple: true },
       exclude: { type: 'string', multiple: true },
       test: { type: 'string', multiple: true },
@@ -107,7 +113,7 @@ function main(): void {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--from inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--path name-or-id] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
+      'Usage: code-inventory [directory] [--from inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
     );
     return;
   }
@@ -135,6 +141,34 @@ function main(): void {
     throw new Error('--symbol supports summary and json formats.');
   }
   const base = values['changed-since'];
+  const callGraphQuery = values.callers !== undefined || values.callees !== undefined;
+  if (values.callers !== undefined && values.callees !== undefined) {
+    throw new Error('Select either --callers or --callees.');
+  }
+  if (values.depth !== undefined && !callGraphQuery) {
+    throw new Error('--depth requires --callers or --callees.');
+  }
+  let maxDepth: number | undefined;
+  if (values.depth !== undefined) {
+    if (!/^\d+$/.test(values.depth)) {
+      throw new Error(`Invalid --depth value: ${values.depth}. Expected a non-negative integer.`);
+    }
+    maxDepth = Number(values.depth);
+    if (!Number.isSafeInteger(maxDepth)) {
+      throw new Error(`Invalid --depth value: ${values.depth}. Expected a non-negative integer.`);
+    }
+  }
+  if (
+    callGraphQuery &&
+    (entryQuery || values.symbol !== undefined || values.path !== undefined || base !== undefined)
+  ) {
+    throw new Error(
+      '--callers and --callees cannot be combined with entry options, --symbol, --path, or --changed-since.',
+    );
+  }
+  if (callGraphQuery && values.format === 'markdown') {
+    throw new Error('--callers and --callees support summary and json formats.');
+  }
   if (base !== undefined && (entryQuery || values.symbol !== undefined || values.path !== undefined)) {
     throw new Error('--changed-since cannot be combined with entry options, --symbol, or --path.');
   }
@@ -163,6 +197,13 @@ function main(): void {
         : values.format === 'markdown'
           ? changeImpactMarkdown(report, inventory)
           : changeImpactText(report, inventory);
+  } else if (callGraphQuery) {
+    const options = maxDepth !== undefined ? { maxDepth } : {};
+    const report =
+      values.callers !== undefined
+        ? callers(inventory, values.callers, options)
+        : callees(inventory, values.callees!, options);
+    output = values.format === 'json' ? JSON.stringify(report, null, 2) + '\n' : callGraphText(report, inventory);
   } else {
     const origins = values['workspace-entries'] ? workspaceEntries(directory, inventory) : [];
     const routes = values['next-routes'] ? nextRouteEntries(inventory) : { files: [], symbols: [] };
