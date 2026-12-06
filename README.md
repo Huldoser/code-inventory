@@ -63,6 +63,8 @@ Use `--diff <before-inventory-json>` to compare a saved `schemaVersion` 1 invent
 
 Repeat `--entry` to combine entry points or `--project` to select multiple configs. Output files must be new. Use `--strict` when a partial result should set exit code 2. The CLI still produces the report.
 
+To share scan and entry defaults across runs, place a static JSON `code-inventory.json` file in the scanned directory (supported keys: `$schema`, `projects`, `exclude`, `scopes`, `entries`, `entryGlobs`, `entrySymbols`, `entryExports`, `includeReads`, `packageEntries`, `workspaceEntries`, `nextRoutes`, `nextApp`, and `strict`; unknown keys are rejected and no code is executed). Pass `--config <file>` to load an explicit config path (resolved relative to the current working directory) or `--no-config` to ignore `code-inventory.json`. Standalone queries (`--symbol`, `--callers`, `--callees`, `--changed-since`, `--diff`) apply scan defaults and `strict` while ignoring entry defaults, and `--from` skips auto-discovery so snapshot queries stay self-contained. See the [project configuration reference](docs/reference.html#config) for full precedence rules.
+
 For scripts that save JSON, see the [0.x report compatibility rules](docs/reference.html#compatibility) and [CLI exit codes](docs/reference.html#exit-codes).
 
 Check diagnostics before interpreting counts. Call sites measure source occurrences. Runtime dispatch, callbacks, and external consumers can introduce paths the scanner cannot see. Review declarations with no known path before considering removal.
@@ -80,7 +82,7 @@ const usage = usages(inventory, 'normalize');
 const paths = reachability(inventory, ['app.ts']);
 ```
 
-The package also exports `findings`, `callers`, `callees`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `nextAppEntries`, `entryPath`, `changeImpact`, `diffInventories`, `summary`, `usageText`, `callGraphText`, `diffText`, `markdown`, `changeImpactMarkdown`, and `diffMarkdown`.
+The package also exports `loadConfig`, `findings`, `callers`, `callees`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `nextAppEntries`, `entryPath`, `changeImpact`, `diffInventories`, `summary`, `usageText`, `callGraphText`, `diffText`, `markdown`, `changeImpactMarkdown`, and `diffMarkdown`.
 
 ## Documentation website
 

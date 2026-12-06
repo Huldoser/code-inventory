@@ -22,3 +22,5 @@ export { callers, callees } from './call-graph.ts';
 export type { CallGraph, CallGraphNode, CallGraphOptions } from './call-graph.ts';
 export { diffInventories, diffText, diffMarkdown } from './diff.ts';
 export type { InventoryDiff, DiffFinding, DiagnosticDelta } from './diff.ts';
+export { loadConfig } from './config.ts';
+export type { ProjectConfig } from './config.ts';

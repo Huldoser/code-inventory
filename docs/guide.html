@@ -31,6 +31,7 @@
           <a href="#scan">Scan the fixture</a>
           <a href="#references">Inspect a symbol</a>
           <a href="#paths">Trace an entry point</a>
+          <a href="#config">Save project defaults</a>
           <a href="#self-scan">Read a partial scan</a>
           <a href="#library">Use the library</a>
         </nav>
@@ -119,6 +120,25 @@ node dist/cli.js --from inventory.json --callees main</code></pre>
           declaration. Unreached declarations passed as callbacks or otherwise read from reached code are listed
           separately under <em>Referenced via read from reached code</em>; add <code>--include-reads</code> to follow
           resolved <code>read</code> edges as well.
+        </p>
+        <h2 id="config">Save project defaults</h2>
+        <p>
+          To avoid repeating project, scope, and entry flags on every run, add a static JSON
+          <code>code-inventory.json</code> file at the project root:
+        </p>
+        <pre><code>{
+  "projects": ["tsconfig.build.json"],
+  "entries": ["src/index.ts"],
+  "entryExports": true,
+  "strict": true
+}</code></pre>
+        <p>
+          With that file in place, <code>npx code-inventory .</code> traces reachability from
+          <code>src/index.ts</code> and <code>npx code-inventory . --path helper</code> finds a shortest path
+          automatically, while standalone queries like <code>npx code-inventory . --symbol helper</code> still work
+          without conflicting with <code>entries</code>. Pass <code>--config path/to/config.json</code> to load another
+          file or <code>--no-config</code> to bypass it. See
+          <a href="reference.html#config">project configuration</a> for all fields and precedence rules.
         </p>
         <h2 id="self-scan">Read a partial scan</h2>
         <p>After building from source, scan the CLI itself from the repository root.</p>

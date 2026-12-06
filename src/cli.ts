@@ -9,6 +9,7 @@ import {
   diffMarkdown,
   diffText,
   entryPath,
+  loadConfig,
   workspaceEntries,
   nextAppEntries,
   nextRouteEntries,
@@ -90,6 +91,8 @@ function main(): void {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
+      config: { type: 'string' },
+      'no-config': { type: 'boolean' },
       from: { type: 'string' },
       diff: { type: 'string' },
       'workspace-entries': { type: 'boolean' },
@@ -120,12 +123,15 @@ function main(): void {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
+      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
     );
     return;
   }
   if (positionals.length > 1) throw new Error('Provide at most one directory.');
   if (!['summary', 'json', 'markdown'].includes(values.format)) throw new Error(`Unknown format: ${values.format}`);
+  if (values.config !== undefined && values['no-config']) {
+    throw new Error('--config cannot be combined with --no-config.');
+  }
   const scanOptions = values.project || values.exclude || values.test || values.tooling || values.production;
   if (values.from !== undefined && scanOptions) {
     throw new Error(
@@ -133,19 +139,36 @@ function main(): void {
     );
   }
   const directory = positionals[0] ?? '.';
-  const fileEntryQuery =
+  const loadedConfig = values['no-config']
+    ? null
+    : values.config !== undefined
+      ? (loadConfig(directory, values.config)?.config ?? null)
+      : values.from !== undefined
+        ? null
+        : (loadConfig(directory)?.config ?? null);
+  const configHasScanOptions =
+    loadedConfig !== null &&
+    (loadedConfig.projects !== undefined || loadedConfig.exclude !== undefined || loadedConfig.scopes !== undefined);
+  if (values.from !== undefined && configHasScanOptions) {
+    throw new Error('--from cannot be combined with scan options in --config (projects, exclude, scopes).');
+  }
+  const cliFileEntryQuery = Boolean(
     values.entry ||
     values['entry-glob'] ||
     values['package-entries'] ||
     values['workspace-entries'] ||
     values['next-routes'] ||
-    values['next-app'];
-  const entryQuery = fileEntryQuery || values['entry-symbol'] || values['entry-exports'];
+    values['next-app'],
+  );
+  const cliEntrySelecting = cliFileEntryQuery || Boolean(values['entry-symbol']);
+  const cliEntryQuery = cliEntrySelecting || Boolean(values['entry-exports']);
   const base = values['changed-since'];
   const callGraphQuery = values.callers !== undefined || values.callees !== undefined;
+  const standaloneNonEntryQuery =
+    values.diff !== undefined || base !== undefined || callGraphQuery || values.symbol !== undefined;
   if (
     values.diff !== undefined &&
-    (entryQuery ||
+    (cliEntryQuery ||
       values['include-reads'] ||
       values.symbol !== undefined ||
       values.path !== undefined ||
@@ -160,7 +183,7 @@ function main(): void {
   if (values.path !== undefined && values.symbol !== undefined) {
     throw new Error('Select either --path or --symbol.');
   }
-  if (values.symbol !== undefined && entryQuery) throw new Error('Select either entry points or --symbol.');
+  if (values.symbol !== undefined && cliEntryQuery) throw new Error('Select either entry points or --symbol.');
   if (values.symbol !== undefined && values['include-reads']) {
     throw new Error('--include-reads cannot be combined with --symbol.');
   }
@@ -185,7 +208,7 @@ function main(): void {
   }
   if (
     callGraphQuery &&
-    (entryQuery ||
+    (cliEntryQuery ||
       values['include-reads'] ||
       values.symbol !== undefined ||
       values.path !== undefined ||
@@ -200,29 +223,74 @@ function main(): void {
   }
   if (
     base !== undefined &&
-    (entryQuery || values['include-reads'] || values.symbol !== undefined || values.path !== undefined)
+    (cliEntryQuery || values['include-reads'] || values.symbol !== undefined || values.path !== undefined)
   ) {
     throw new Error('--changed-since cannot be combined with entry options, --include-reads, --symbol, or --path.');
-  }
-  if (values.path !== undefined && !entryQuery) {
-    throw new Error('Select at least one entry point when using --path.');
-  }
-  if (values['include-reads'] && !entryQuery) {
-    throw new Error('Select at least one entry point when using --include-reads.');
   }
   if (values.path !== undefined && values.format === 'markdown') {
     throw new Error('--path supports summary and json formats.');
   }
-  if (values['entry-exports'] && !fileEntryQuery)
+  const effectiveEntries = standaloneNonEntryQuery
+    ? []
+    : cliEntrySelecting
+      ? (values.entry ?? [])
+      : (loadedConfig?.entries ?? []);
+  const effectiveEntryGlobs = standaloneNonEntryQuery
+    ? []
+    : cliEntrySelecting
+      ? (values['entry-glob'] ?? [])
+      : (loadedConfig?.entryGlobs ?? []);
+  const effectiveEntrySymbols = standaloneNonEntryQuery
+    ? []
+    : cliEntrySelecting
+      ? (values['entry-symbol'] ?? [])
+      : (loadedConfig?.entrySymbols ?? []);
+  const usePackageEntries =
+    !standaloneNonEntryQuery &&
+    (cliEntrySelecting ? Boolean(values['package-entries']) : Boolean(loadedConfig?.packageEntries));
+  const useWorkspaceEntries =
+    !standaloneNonEntryQuery &&
+    (cliEntrySelecting ? Boolean(values['workspace-entries']) : Boolean(loadedConfig?.workspaceEntries));
+  const useNextRoutes =
+    !standaloneNonEntryQuery &&
+    (cliEntrySelecting ? Boolean(values['next-routes']) : Boolean(loadedConfig?.nextRoutes));
+  const useNextApp =
+    !standaloneNonEntryQuery && (cliEntrySelecting ? Boolean(values['next-app']) : Boolean(loadedConfig?.nextApp));
+  const effectiveFileEntryQuery =
+    effectiveEntries.length > 0 ||
+    effectiveEntryGlobs.length > 0 ||
+    usePackageEntries ||
+    useWorkspaceEntries ||
+    useNextRoutes ||
+    useNextApp;
+  const useEntryExports =
+    !standaloneNonEntryQuery &&
+    (cliEntrySelecting
+      ? Boolean(values['entry-exports']) || (cliFileEntryQuery && Boolean(loadedConfig?.entryExports))
+      : Boolean(values['entry-exports'] || loadedConfig?.entryExports));
+  const useIncludeReads = !standaloneNonEntryQuery && Boolean(values['include-reads'] || loadedConfig?.includeReads);
+  const effectiveEntryQuery = effectiveFileEntryQuery || effectiveEntrySymbols.length > 0 || useEntryExports;
+  if (values.path !== undefined && !effectiveEntryQuery) {
+    throw new Error('Select at least one entry point when using --path.');
+  }
+  if (useIncludeReads && !effectiveEntryQuery) {
+    throw new Error('Select at least one entry point when using --include-reads.');
+  }
+  if (useEntryExports && !effectiveFileEntryQuery) {
     throw new Error('Select at least one entry file when using --entry-exports.');
+  }
   const beforeInventory = values.diff !== undefined ? loadInventory(values.diff) : null;
   const inventory =
     values.from !== undefined
       ? loadInventory(values.from)
       : scan(directory, {
-          projects: values.project ?? [],
-          exclude: values.exclude ?? [],
-          scopes: { test: values.test ?? [], tooling: values.tooling ?? [], production: values.production ?? [] },
+          projects: values.project ?? loadedConfig?.projects ?? [],
+          exclude: [...(loadedConfig?.exclude ?? []), ...(values.exclude ?? [])],
+          scopes: {
+            test: [...(loadedConfig?.scopes?.test ?? []), ...(values.test ?? [])],
+            tooling: [...(loadedConfig?.scopes?.tooling ?? []), ...(values.tooling ?? [])],
+            production: [...(loadedConfig?.scopes?.production ?? []), ...(values.production ?? [])],
+          },
         });
   let output: string;
   if (beforeInventory !== null) {
@@ -249,22 +317,22 @@ function main(): void {
         : callees(inventory, values.callees!, options);
     output = values.format === 'json' ? JSON.stringify(report, null, 2) + '\n' : callGraphText(report, inventory);
   } else {
-    const origins = values['workspace-entries'] ? workspaceEntries(directory, inventory) : [];
-    const routes = values['next-routes'] ? nextRouteEntries(inventory) : { files: [], symbols: [] };
-    const nextApp = values['next-app'] ? nextAppEntries(inventory) : { files: [], symbols: [] };
+    const origins = useWorkspaceEntries ? workspaceEntries(directory, inventory) : [];
+    const routes = useNextRoutes ? nextRouteEntries(inventory) : { files: [], symbols: [] };
+    const nextApp = useNextApp ? nextAppEntries(inventory) : { files: [], symbols: [] };
     const entries = [
       ...origins.map((origin) => origin.file),
       ...routes.files,
       ...nextApp.files,
-      ...(values.entry ?? []),
-      ...(values['package-entries'] ? packageEntries(directory, inventory) : []),
+      ...effectiveEntries,
+      ...(usePackageEntries ? packageEntries(directory, inventory) : []),
     ];
-    const paths = entryQuery
+    const paths = effectiveEntryQuery
       ? reachability(inventory, entries, {
-          entryGlobs: values['entry-glob'] ?? [],
-          entrySymbols: [...(values['entry-symbol'] ?? []), ...routes.symbols, ...nextApp.symbols],
-          entryExports: Boolean(values['entry-exports']),
-          includeReads: Boolean(values['include-reads']),
+          entryGlobs: effectiveEntryGlobs,
+          entrySymbols: [...effectiveEntrySymbols, ...routes.symbols, ...nextApp.symbols],
+          entryExports: useEntryExports,
+          includeReads: useIncludeReads,
         })
       : null;
     if (paths && origins.length) paths.entryOrigins = origins;
@@ -319,7 +387,7 @@ function main(): void {
   }
   if (values.output) writeFileSync(values.output, output, { flag: 'wx' });
   else process.stdout.write(output);
-  if (values.strict && inventory.completeness === 'partial') process.exitCode = 2;
+  if ((values.strict || loadedConfig?.strict) && inventory.completeness === 'partial') process.exitCode = 2;
 }
 
 try {
