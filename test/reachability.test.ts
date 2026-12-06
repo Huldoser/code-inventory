@@ -1,4 +1,6 @@
+import { Ajv } from 'ajv';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { entryPath, packageEntries, reachability, scan, usages } from '../src/index.ts';
@@ -162,4 +164,65 @@ it('combines entry globs with explicit and package roots and rejects a glob matc
   expect(excluded.status).toBe(1);
   expect(excluded.stderr).toContain('No analyzed entry files match: late*.ts');
   expect(run('--entry-glob', '*.ts', '--symbol', 'leaf').status).toBe(1);
+});
+
+it('traces JSX components across self-closing, open/close, member and class tags and keeps unused components unreached', () => {
+  const jsxRoot = resolve(import.meta.dirname, 'fixtures/jsx-reachability');
+  const jsxInventory = scan(jsxRoot);
+  expect(jsxInventory.diagnostics).toEqual([]);
+  const jsxReport = reachability(jsxInventory, ['main.tsx']);
+  const validate = new Ajv({ strictTypes: false }).compile(
+    JSON.parse(readFileSync(new URL('../docs/report-schema.json', import.meta.url), 'utf8')),
+  );
+  expect(validate(jsxReport), JSON.stringify(validate.errors)).toBe(true);
+
+  expect(
+    jsxReport.declarations
+      .filter((s) => s.status === 'reachable')
+      .map((s) => s.name)
+      .sort(),
+  ).toEqual(['App', 'Badge', 'Card', 'Modal', 'Tag', 'formatLabel']);
+  expect(jsxReport.declarations.find((s) => s.name === 'UnusedComponent')?.status).toBe('no-known-path');
+  expect(jsxReport.declarations.find((s) => s.name === 'unusedHelper')?.status).toBe('no-known-path');
+
+  const app = usages(jsxInventory, 'App').symbol.id;
+  const card = usages(jsxInventory, 'Card').symbol.id;
+  const badge = usages(jsxInventory, 'Badge').symbol.id;
+  const tag = usages(jsxInventory, 'Tag').symbol.id;
+  const modal = usages(jsxInventory, 'Modal').symbol.id;
+  const formatLabel = usages(jsxInventory, 'formatLabel').symbol.id;
+  const unusedComponent = usages(jsxInventory, 'UnusedComponent').symbol.id;
+
+  expect(entryPath(jsxReport, formatLabel)).toEqual([
+    { id: 'module:main.tsx', via: null },
+    {
+      id: app,
+      via: { from: 'module:main.tsx', kind: 'jsx', location: expect.objectContaining({ file: 'main.tsx', line: 3 }) },
+    },
+    {
+      id: card,
+      via: { from: app, kind: 'jsx', location: expect.objectContaining({ file: 'app.tsx', line: 6 }) },
+    },
+    {
+      id: formatLabel,
+      via: { from: card, kind: 'call', location: expect.objectContaining({ file: 'components.tsx', line: 14 }) },
+    },
+  ]);
+  expect(entryPath(jsxReport, badge)?.at(-1)).toEqual({
+    id: badge,
+    via: { from: card, kind: 'jsx', location: expect.objectContaining({ file: 'components.tsx', line: 15 }) },
+  });
+  expect(entryPath(jsxReport, tag)?.at(-1)).toEqual({
+    id: tag,
+    via: { from: app, kind: 'jsx', location: expect.objectContaining({ file: 'app.tsx', line: 7 }) },
+  });
+  expect(entryPath(jsxReport, modal)?.at(-1)).toEqual({
+    id: modal,
+    via: { from: app, kind: 'jsx', location: expect.objectContaining({ file: 'app.tsx', line: 8 }) },
+  });
+  expect(entryPath(jsxReport, unusedComponent)).toBeNull();
+
+  const fromSymbol = reachability(jsxInventory, [], { entrySymbols: ['App'] });
+  expect(validate(fromSymbol), JSON.stringify(validate.errors)).toBe(true);
+  expect(entryPath(fromSymbol, formatLabel)?.map((n) => n.id)).toEqual([app, card, formatLabel]);
 });
