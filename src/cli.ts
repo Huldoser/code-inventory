@@ -21,9 +21,11 @@ import {
   usages,
   usageText,
   type Inventory,
+  type ScanOptions,
 } from './index.ts';
 
 import { changeImpact, changeImpactMarkdown, changeImpactText } from './change-impact.ts';
+import { runMcpStdio } from './mcp.ts';
 import { selectSymbol } from './query.ts';
 import { entryPathText, reachabilityText } from './report.ts';
 
@@ -86,8 +88,63 @@ function loadInventory(filePath: string): Inventory {
   return data as unknown as Inventory;
 }
 
+/** Start the read-only MCP stdio server for `code-inventory mcp [directory] [...]`. */
+function runMcpCli(args: string[]): void {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      config: { type: 'string' },
+      'no-config': { type: 'boolean' },
+      project: { type: 'string', multiple: true },
+      exclude: { type: 'string', multiple: true },
+      test: { type: 'string', multiple: true },
+      tooling: { type: 'string', multiple: true },
+      production: { type: 'string', multiple: true },
+      help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.help) {
+    process.stdout.write(
+      'Usage: code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob]\n' +
+        'Start a read-only Model Context Protocol (MCP) server over stdio.\n',
+    );
+    return;
+  }
+  if (positionals.length > 1) throw new Error('Provide at most one directory.');
+  if (values.config !== undefined && values['no-config']) {
+    throw new Error('--config cannot be combined with --no-config.');
+  }
+  const directory = positionals[0] ?? '.';
+  const loadedConfig = values['no-config']
+    ? null
+    : values.config !== undefined
+      ? (loadConfig(directory, values.config)?.config ?? null)
+      : (loadConfig(directory)?.config ?? null);
+  const scanOptions: ScanOptions = {};
+  if (values.project !== undefined) scanOptions.projects = values.project;
+  if (values.exclude !== undefined) scanOptions.exclude = values.exclude;
+  if (values.test !== undefined || values.tooling !== undefined || values.production !== undefined) {
+    scanOptions.scopes = {
+      ...(values.test !== undefined ? { test: values.test } : {}),
+      ...(values.tooling !== undefined ? { tooling: values.tooling } : {}),
+      ...(values.production !== undefined ? { production: values.production } : {}),
+    };
+  }
+  runMcpStdio({
+    directory,
+    config: loadedConfig,
+    ...(values['no-config'] ? { noConfig: true } : {}),
+    scanOptions,
+  });
+}
+
 /** Run a read-only scan; output files must be new paths to avoid overwriting user work. */
 function main(): void {
+  if (process.argv[2] === 'mcp') {
+    runMcpCli(process.argv.slice(3));
+    return;
+  }
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -123,7 +180,8 @@ function main(): void {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
+      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
+        '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob]\n',
     );
     return;
   }

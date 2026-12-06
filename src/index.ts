@@ -24,3 +24,5 @@ export { diffInventories, diffText, diffMarkdown } from './diff.ts';
 export type { InventoryDiff, DiffFinding, DiagnosticDelta } from './diff.ts';
 export { loadConfig } from './config.ts';
 export type { ProjectConfig } from './config.ts';
+export { createMcpServer } from './mcp.ts';
+export type { McpServer, McpServerOptions } from './mcp.ts';

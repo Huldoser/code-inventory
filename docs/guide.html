@@ -32,6 +32,7 @@
           <a href="#references">Inspect a symbol</a>
           <a href="#paths">Trace an entry point</a>
           <a href="#config">Save project defaults</a>
+          <a href="#mcp">Connect an MCP client</a>
           <a href="#self-scan">Read a partial scan</a>
           <a href="#library">Use the library</a>
         </nav>
@@ -139,6 +140,27 @@ node dist/cli.js --from inventory.json --callees main</code></pre>
           without conflicting with <code>entries</code>. Pass <code>--config path/to/config.json</code> to load another
           file or <code>--no-config</code> to bypass it. See
           <a href="reference.html#config">project configuration</a> for all fields and precedence rules.
+        </p>
+        <h2 id="mcp">Connect an MCP client</h2>
+        <p>
+          Run <code>code-inventory mcp</code> to expose static analysis tools over stdio to MCP-compatible coding agents
+          such as Claude Code or Cursor without adding external server dependencies or executing project code:
+        </p>
+        <pre><code>{
+  "mcpServers": {
+    "code-inventory": {
+      "command": "npx",
+      "args": ["-y", "code-inventory", "mcp", "."]
+    }
+  }
+}</code></pre>
+        <p>
+          The server caches each scanned snapshot in memory per directory and scan options so repeated questions across
+          <code>scan_summary</code>, <code>list_symbols</code>, <code>symbol_usages</code>, <code>list_findings</code>,
+          <code>callers</code>, <code>callees</code>, <code>reachability</code>, and <code>entry_path</code> answer
+          immediately. Pass <code>refresh: true</code> to rescan after editing files;
+          <code>change_impact</code> refreshes automatically by default. See the
+          <a href="reference.html#mcp">MCP server reference</a> for options and tool schemas.
         </p>
         <h2 id="self-scan">Read a partial scan</h2>
         <p>After building from source, scan the CLI itself from the repository root.</p>
