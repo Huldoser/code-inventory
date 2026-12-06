@@ -50,6 +50,15 @@
           group.
         </p>
         <dl>
+          <dt><code>--from inventory-json</code></dt>
+          <dd>
+            Load a previously saved <code>schemaVersion</code> 1 full inventory JSON file and run queries
+            (<code>--symbol</code>, entry reachability, <code>--path</code>, <code>--changed-since</code>, summary,
+            Markdown, JSON, and <code>--strict</code>) without rescanning source files. Cannot be combined with
+            scan-time options (<code>--project</code>, <code>--exclude</code>, <code>--test</code>,
+            <code>--tooling</code>, <code>--production</code>). When used without <code>--package-entries</code>,
+            <code>--workspace-entries</code>, or <code>--changed-since</code>, the workspace directory is not read.
+          </dd>
           <dt><code>--project config</code></dt>
           <dd>
             Select a config relative to the scan root and follow its transitive project references. Repeat to select
@@ -137,6 +146,18 @@
           <dd>
             Trace paths from an analyzed file relative to the scan root. Repeat for multiple entries. Use a separate
             query for <code>--symbol</code>.
+          </dd>
+          <dt><code>--path name-or-id</code></dt>
+          <dd>
+            Show one shortest path from the selected entries to a target declaration, selected by exact unique name or
+            snapshot ID. Requires at least one entry option (<code>--entry</code>, <code>--entry-glob</code>,
+            <code>--entry-symbol</code>, <code>--entry-exports</code>, <code>--package-entries</code>,
+            <code>--workspace-entries</code>, or <code>--next-routes</code>) and cannot be combined with
+            <code>--symbol</code> or <code>--changed-since</code>. Supports summary and JSON output. The JSON report has
+            <code>schemaVersion</code> 1, <code>kind</code> <code>entry-path</code>, <code>snapshotId</code>,
+            <code>completeness</code>, <code>diagnostics</code>, <code>entries</code> (plus optional
+            <code>entrySymbols</code> and <code>entryOrigins</code>), <code>target</code>, and
+            <code>path</code> (ordered nodes from entry to target, or <code>null</code> when no path is known).
           </dd>
           <dt><code>--format summary|json|markdown</code></dt>
           <dd>Choose terminal text (default), machine-readable JSON, or a Markdown report.</dd>
@@ -241,7 +262,10 @@
           version, snapshot ID, diagnostics, and completeness. An entry query returns the selected <code>entries</code>,
           <code>reached</code> nodes with shortest-path predecessors, and <code>declarations</code> labeled
           <code>reachable</code> or <code>no-known-path</code>, along with snapshot ID, completeness, diagnostics, and
-          limitations.
+          limitations. An entry-path query (<code>--path</code>) returns <code>schemaVersion</code> 1, <code>kind</code>
+          <code>entry-path</code>, the selected entry metadata, the resolved <code>target</code> symbol, and
+          <code>path</code> (an ordered array of reached nodes from an entry to the target, or <code>null</code> when
+          unreached).
         </p>
         <h2>Consuming the 0.x API</h2>
         <p>
@@ -265,9 +289,9 @@
         <dl>
           <dt>Full inventory</dt>
           <dd>
-            Require <code>schemaVersion === 1</code> for the layout above. Save the full inventory to run new
-            <code>usages</code> or <code>reachability</code> queries later. Use <code>analyzer.version</code> and
-            <code>analyzer.compilerVersion</code> to identify the producer.
+            Require <code>schemaVersion === 1</code> for the layout above. Save the full inventory to run new queries
+            later with <code>--from</code> or the library <code>usages</code> and <code>reachability</code> functions.
+            Use <code>analyzer.version</code> and <code>analyzer.compilerVersion</code> to identify the producer.
           </dd>
           <dt>Symbol query</dt>
           <dd>
@@ -286,9 +310,16 @@
             <code>jsx</code>; <code>changes[].tests[].path[].kind</code> in change-impact reports includes
             <code>call</code>, <code>construct</code>, and <code>jsx</code>.
           </dd>
+          <dt>Entry path query</dt>
+          <dd>
+            Require <code>schemaVersion === 1</code> and <code>kind === 'entry-path'</code>. Read
+            <code>target</code> for the resolved declaration and <code>path</code> for one shortest entry-to-target node
+            chain (or <code>null</code> when unreached), using the same node shape as <code>reached[]</code> in entry
+            reports.
+          </dd>
         </dl>
         <p>
-          All three shapes carry <code>snapshotId</code>, <code>completeness</code> and <code>diagnostics</code>. Keep
+          All report shapes carry <code>snapshotId</code>, <code>completeness</code> and <code>diagnostics</code>. Keep
           the matching inventory or its producer metadata with a saved query. Treat IDs as opaque and join records only
           within the same snapshot. A fresh scan with an improved resolver can produce different IDs, counts, paths or
           diagnostics for the same source.

@@ -96,8 +96,14 @@ node dist/cli.js test/fixtures/basic --format markdown --output inventory.md</co
         </p>
         <p>
           In JSON, start at a reached node and follow <code>via.from</code> until you reach an entry. Each step gives
-          the edge kind and its location. Consider other entry points, callbacks, framework dispatch, and external
-          consumers before removing a declaration.
+          the edge kind and its location. To display a single shortest path directly from the CLI, add
+          <code>--path</code> alongside your entry options, and reuse a saved snapshot with <code>--from</code> to avoid
+          rescanning between queries:
+        </p>
+        <pre><code>node dist/cli.js --from inventory.json --entry app.ts --path normalize</code></pre>
+        <p>
+          Consider other entry points, callbacks, framework dispatch, and external consumers before removing a
+          declaration.
         </p>
         <h2 id="self-scan">Read a partial scan</h2>
         <p>After building from source, scan the CLI itself from the repository root.</p>

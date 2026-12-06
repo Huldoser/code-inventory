@@ -1,7 +1,7 @@
 import { compare } from './discovery.ts';
 import type { Reachability } from './reachability.ts';
 import { findings, usages } from './query.ts';
-import type { Inventory, Usage } from './model.ts';
+import type { CodeSymbol, Inventory, Usage } from './model.ts';
 
 /** Render a concise scan summary, including limitations affecting its findings. */
 export function summary(inventory: Inventory): string {
@@ -133,4 +133,26 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
     lines.push('- ' + (detailed ? escape(line) : line));
   }
   return [...lines, '', ...report.limitations].join('\n') + '\n';
+}
+
+/** Render one shortest path from selected entries to a target declaration. */
+export function entryPathText(
+  report: Pick<Reachability, 'completeness' | 'diagnostics'>,
+  target: CodeSymbol,
+  path: Reachability['reached'] | null,
+): string {
+  const lines = [`${target.name} (${target.id})`];
+  if (path) {
+    for (const node of path) {
+      lines.push(
+        node.via
+          ? `→ ${node.id} (${node.via.kind} at ${node.via.location.file}:${node.via.location.line}:${node.via.location.column})`
+          : `Entry ${node.id}`,
+      );
+    }
+  } else {
+    lines.push('No known path from the selected entries.');
+  }
+  lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
+  return lines.join('\n') + '\n';
 }

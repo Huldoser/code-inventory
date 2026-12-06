@@ -34,7 +34,9 @@ The lines that follow identify each reference by file, line, column, kind, and s
 | ------------------------------------- | ---------------------------------------------------------------------------- |
 | What declarations are in the fixture? | `node dist/cli.js test/fixtures/basic`                                       |
 | What can the application entry reach? | `node dist/cli.js test/fixtures/basic --entry app.ts --format markdown`      |
+| How does an entry reach one symbol?   | `node dist/cli.js test/fixtures/basic --entry app.ts --path normalize`       |
 | How do I save the full snapshot?      | `node dist/cli.js test/fixtures/basic --format json --output inventory.json` |
+| How do I query a saved snapshot?      | `node dist/cli.js --from inventory.json --symbol normalize`                  |
 | How do I scan one TypeScript project? | `node dist/cli.js . --project tsconfig.build.json`                           |
 
 In a Git checkout, run `npx code-inventory . --changed-since main` to see the declarations touched by tracked
@@ -46,7 +48,9 @@ Use `--next-routes` at a Next.js app root to trace exported HTTP handlers.
 
 For convention-based entry points, use a quoted pattern such as `--entry-glob 'src/routes/**/+page.ts'`. Combine it with `--package-entries` to include a package’s public entry files. Add `--entry-exports` with any file entry option to also assume that callable declarations exported or re-exported from those entry files (functions, methods, constructors, and exported classes with their constructors and methods) may be invoked externally.
 
-To review what an external caller can reach by invoking a handler, use `--entry-symbol GET`. If several declarations share that name, the CLI lists their snapshot IDs. File entries trace module initialization. Entry-point reachability follows resolved direct calls, construction, JSX elements, and literal module edges. Combining both options includes both starting points.
+To review what an external caller can reach by invoking a handler, use `--entry-symbol GET`. If several declarations share that name, the CLI lists their snapshot IDs. File entries trace module initialization. Entry-point reachability follows resolved direct calls, construction, JSX elements, and literal module edges. Combining both options includes both starting points. Add `--path <name-or-id>` with any entry option to print or emit (`--format json`) one shortest path from the selected entries to a single target declaration.
+
+Use `--from <inventory-json>` to load a previously saved `schemaVersion` 1 full inventory and run queries (`--symbol`, entry reachability, `--path`, `--changed-since`, or report formatting) without rescanning source files.
 
 Repeat `--entry` to combine entry points or `--project` to select multiple configs. Output files must be new. Use `--strict` when a partial result should set exit code 2. The CLI still produces the report.
 
