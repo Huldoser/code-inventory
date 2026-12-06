@@ -116,3 +116,79 @@ it('traces a shortest test path through a recursive wrapper and excludes reads a
   expect(partial.status).toBe(2);
   expect(JSON.parse(partial.stdout).diagnostics.length).toBeGreaterThan(0);
 });
+
+it('traces candidate test paths through JSX component rendering chains for changed helpers and components', () => {
+  const root = mkdtempSync(join(tmpdir(), 'inventory-impact-jsx-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const directory = join(root, 'app');
+  cpSync(resolve(import.meta.dirname, 'fixtures/jsx-reachability'), directory, { recursive: true });
+  writeFileSync(
+    join(directory, 'app.test.tsx'),
+    "import { App } from './app';\nconst rendered = <App />;\nvoid rendered;\n",
+  );
+  writeFileSync(
+    join(directory, 'other.test.tsx'),
+    "import { Card, UnusedComponent } from './components';\nvoid Card;\nconst rendered = <UnusedComponent />;\nvoid rendered;\n",
+  );
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  git('init', '--quiet');
+  git('add', '--', 'app');
+  const base = git('write-tree');
+
+  const cli = resolve(import.meta.dirname, '../dist/cli.js');
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, directory, '--changed-since', base, ...args], {
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+  const validate = new Ajv({ strictTypes: false }).compile(
+    JSON.parse(readFileSync(new URL('../docs/report-schema.json', import.meta.url), 'utf8')),
+  );
+
+  // 1. Change a helper called inside a nested JSX component (<App /> -> <Card>...</Card> -> formatLabel()).
+  const helperFile = join(directory, 'helper.ts');
+  const originalHelper = readFileSync(helperFile, 'utf8');
+  writeFileSync(helperFile, originalHelper.replace('text.trim()', 'text.trimEnd()'));
+  const helperJson = run('--format', 'json');
+  expect(helperJson.stderr).toBe('');
+  expect(helperJson.status).toBe(0);
+  const helperReport = JSON.parse(helperJson.stdout);
+  expect(validate(helperReport), JSON.stringify(validate.errors)).toBe(true);
+  expect(helperReport.diagnostics).toEqual([]);
+  expect(helperReport.changes).toHaveLength(1);
+  expect(helperReport.changes[0].symbol.name).toBe('formatLabel');
+  expect(helperReport.changes[0].tests).toHaveLength(1);
+  expect(helperReport.changes[0].tests[0]).toMatchObject({
+    file: 'app.test.tsx',
+    path: [
+      { kind: 'jsx', location: { file: 'app.test.tsx', line: 2 } },
+      { kind: 'jsx', location: { file: 'app.tsx', line: 6 } },
+      { kind: 'call', location: { file: 'components.tsx', line: 14 } },
+    ],
+  });
+  expect(run().stdout).toContain('Candidate test app.test.tsx');
+
+  // 2. Restore helper and change the nested JSX component itself (Card).
+  writeFileSync(helperFile, originalHelper);
+  const componentsFile = join(directory, 'components.tsx');
+  writeFileSync(
+    componentsFile,
+    readFileSync(componentsFile, 'utf8').replace('formatLabel(props.label);', 'formatLabel(props.label.trim());'),
+  );
+  const componentJson = run('--format', 'json');
+  expect(componentJson.stderr).toBe('');
+  expect(componentJson.status).toBe(0);
+  const componentReport = JSON.parse(componentJson.stdout);
+  expect(validate(componentReport), JSON.stringify(validate.errors)).toBe(true);
+  expect(componentReport.diagnostics).toEqual([]);
+  expect(componentReport.changes).toHaveLength(1);
+  expect(componentReport.changes[0].symbol.name).toBe('Card');
+  expect(componentReport.changes[0].tests).toHaveLength(1);
+  expect(componentReport.changes[0].tests[0]).toMatchObject({
+    file: 'app.test.tsx',
+    path: [
+      { kind: 'jsx', location: { file: 'app.test.tsx', line: 2 } },
+      { kind: 'jsx', location: { file: 'app.tsx', line: 6 } },
+    ],
+  });
+});

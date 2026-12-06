@@ -72,11 +72,11 @@
             declarations, including an enclosing declaration when the line also contains its own code. Reads include
             callback arguments. Test references identify source sites and do not establish runtime coverage. Removed
             lines use base coordinates. Deleted files and the old side of renames have no current declaration to query.
-            Each candidate test has one shortest chain of resolved calls or constructions to the changed declaration.
-            Paths start at a site in a test file. An unexecuted helper in a test file may supply such a site. Use
-            summary or JSON output. The JSON report has kind <code>change-impact</code>, schemaVersion 1, baseTree,
-            snapshotId, diagnostics, changes and diff notes. Within each change, tests[].path lists located references
-            from the test toward the declaration.
+            Each candidate test has one shortest chain of resolved calls, constructions, or JSX elements to the changed
+            declaration. Paths start at a site in a test file. An unexecuted helper in a test file may supply such a
+            site. Use summary or JSON output. The JSON report has kind <code>change-impact</code>, schemaVersion 1,
+            baseTree, snapshotId, diagnostics, changes and diff notes. Within each change, tests[].path lists located
+            references from the test toward the declaration.
           </dd>
           <dt><code>--workspace-entries</code></dt>
           <dd>
@@ -103,7 +103,8 @@
           </dd>
           <dt><code>--entry-symbol name-or-id</code></dt>
           <dd>
-            Assume a function, method or constructor is invoked and trace calls from its body. For example, select
+            Assume a function, method or constructor is invoked and trace calls, constructions, and JSX elements from
+            its body. For example, select
             <code>GET</code> when reviewing a route handler. A repeated name requires the snapshot ID shown in the
             ambiguity message. Repeat the option for multiple invocations. Add file entries to include module
             initialization. The library accepts <code>reachability(inventory, [], { entrySymbols: ['GET'] })</code>. The
@@ -262,7 +263,10 @@
             In 0.3.0 this report has no <code>schemaVersion</code>. Validate it against the schema’s
             <code>entryReport</code> definition. File roots appear in <code>entries</code>. The optional
             <code>entrySymbols</code> lists explicitly invoked declarations. Use <code>reached</code> to reconstruct
-            paths and <code>declarations</code> to look up reachability status.
+            paths and <code>declarations</code> to look up reachability status. Step kinds in
+            <code>reached[].via.kind</code> include module edges, <code>call</code>, <code>construct</code>, and
+            <code>jsx</code>; <code>changes[].tests[].path[].kind</code> in change-impact reports includes
+            <code>call</code>, <code>construct</code>, and <code>jsx</code>.
           </dd>
         </dl>
         <p>
@@ -299,11 +303,11 @@
           usages. The adapter uses Microsoft’s TypeScript 6 compatibility package with compiler engine 6.0.3.
         </p>
         <p>
-          Reachability follows direct calls, construction, static imports and re-exports, and literal dynamic imports or
-          requires in their containing scope. It skips explicit type-only module edges. Emitted JavaScript may omit
-          other imports too. Conditional branches can contribute paths. Recursion within an isolated group creates
-          references without making it reachable from an entry. Runtime behavior, test coverage, and safe removal
-          require additional evidence.
+          Reachability follows direct calls, construction, JSX elements, static imports and re-exports, and literal
+          dynamic imports or requires in their containing scope. It skips explicit type-only module edges. Emitted
+          JavaScript may omit other imports too. Conditional branches can contribute paths. Recursion within an isolated
+          group creates references without making it reachable from an entry. Runtime behavior, test coverage, and safe
+          removal require additional evidence.
         </p>
       </article>
     </main>

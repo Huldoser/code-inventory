@@ -135,7 +135,7 @@ function testPaths(target: string, byTarget: Map<string, Reference[]>) {
   const tests = new Map<string, Reference[]>();
   for (let index = 0; index < queue.length; index++) {
     for (const ref of byTarget.get(queue[index]!) ?? []) {
-      if (ref.kind !== 'call' && ref.kind !== 'construct') continue;
+      if (ref.kind !== 'call' && ref.kind !== 'construct' && ref.kind !== 'jsx') continue;
       if (ref.scope === 'test' && !tests.has(ref.location.file)) {
         const path = [ref];
         let step = towardTarget.get(ref.targetId);

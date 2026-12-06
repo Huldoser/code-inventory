@@ -6,7 +6,7 @@ import type { CodeSymbol, Inventory, Location, ModuleReference } from './model.t
 
 type Step = {
   from: string;
-  kind: ModuleReference['kind'] | 'call' | 'construct';
+  kind: ModuleReference['kind'] | 'call' | 'construct' | 'jsx';
   location: Location;
 };
 
@@ -25,7 +25,7 @@ export interface Reachability {
 
 const moduleId = (file: string) => 'module:' + file;
 
-/** Trace resolved direct calls, construction and literal module edges from selected source files. */
+/** Trace resolved direct calls, construction, JSX elements and literal module edges from selected source files. */
 export function reachability(
   inventory: Inventory,
   files: readonly string[],
@@ -60,7 +60,7 @@ export function reachability(
     else edges.set(via.from, [{ to, via }]);
   }
   for (const ref of inventory.references) {
-    if (ref.kind === 'call' || ref.kind === 'construct') {
+    if (ref.kind === 'call' || ref.kind === 'construct' || ref.kind === 'jsx') {
       connect(ref.targetId, {
         from: ref.callerId ?? moduleId(ref.location.file),
         kind: ref.kind,

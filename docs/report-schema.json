@@ -470,7 +470,7 @@
                         "type": "string"
                       },
                       "kind": {
-                        "enum": ["import", "export", "dynamic-import", "require", "call", "construct"]
+                        "enum": ["import", "export", "dynamic-import", "require", "call", "construct", "jsx"]
                       },
                       "location": {
                         "$ref": "#/definitions/location"
@@ -658,7 +658,7 @@
                           {
                             "properties": {
                               "kind": {
-                                "enum": ["call", "construct"]
+                                "enum": ["call", "construct", "jsx"]
                               }
                             }
                           }

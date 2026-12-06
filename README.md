@@ -39,14 +39,14 @@ The lines that follow identify each reference by file, line, column, kind, and s
 
 In a Git checkout, run `npx code-inventory . --changed-since main` to see the declarations touched by tracked
 source changes, their exports, and references grouped by caller or test file. Deleted files and removed base lines
-appear separately. Add `--format json` to consume one shortest call path per candidate test and changed declaration. The query uses the current checkout, including staged and unstaged edits.
+appear separately. Add `--format json` to consume one shortest path of calls, constructions, or JSX elements per candidate test and changed declaration. The query uses the current checkout, including staged and unstaged edits.
 
 Use `--workspace-entries` to trace npm workspace packages and identify which manifest selected each file.
 Use `--next-routes` at a Next.js app root to trace exported HTTP handlers.
 
 For convention-based entry points, use a quoted pattern such as `--entry-glob 'src/routes/**/+page.ts'`. Combine it with `--package-entries` to include a package’s public entry files.
 
-To review what an external caller can reach by invoking a handler, use `--entry-symbol GET`. If several declarations share that name, the CLI lists their snapshot IDs. File entries trace module initialization. Combining both options includes both starting points.
+To review what an external caller can reach by invoking a handler, use `--entry-symbol GET`. If several declarations share that name, the CLI lists their snapshot IDs. File entries trace module initialization. Entry-point reachability follows resolved direct calls, construction, JSX elements, and literal module edges. Combining both options includes both starting points.
 
 Repeat `--entry` to combine entry points or `--project` to select multiple configs. Output files must be new. Use `--strict` when a partial result should set exit code 2. The CLI still produces the report.
 
