@@ -28,6 +28,7 @@
         <strong>On this page</strong>
         <nav aria-label="On this page">
           <a href="#cli">CLI options</a>
+          <a href="#config">Project configuration</a>
           <a href="#exit-codes">Exit codes</a>
           <a href="#projects">Project selection</a>
           <a href="#counts">Counts and findings</a>
@@ -50,6 +51,20 @@
           group.
         </p>
         <dl>
+          <dt><code>--config file</code></dt>
+          <dd>
+            Load static JSON project configuration from <code>file</code> (resolved relative to the current working
+            directory, matching <code>--from</code>, <code>--diff</code>, and <code>--output</code>) instead of
+            auto-discovering <code>code-inventory.json</code> in the scan root. The file must exist and pass strict JSON
+            validation. Cannot be combined with <code>--no-config</code>, and when combined with <code>--from</code> it
+            must not include scan-only keys (<code>projects</code>, <code>exclude</code>, <code>scopes</code>). See
+            <a href="#config">project configuration</a>.
+          </dd>
+          <dt><code>--no-config</code></dt>
+          <dd>
+            Skip loading <code>code-inventory.json</code> from the scanned directory. Cannot be combined with
+            <code>--config</code>.
+          </dd>
           <dt><code>--from inventory-json</code></dt>
           <dd>
             Load a previously saved <code>schemaVersion</code> 1 full inventory JSON file and run queries
@@ -57,8 +72,10 @@
             <code>--path</code>, <code>--changed-since</code>, <code>--diff</code>, summary, Markdown, JSON, and
             <code>--strict</code>) without rescanning source files. Cannot be combined with scan-time options
             (<code>--project</code>, <code>--exclude</code>, <code>--test</code>, <code>--tooling</code>,
-            <code>--production</code>). When used without <code>--package-entries</code>,
-            <code>--workspace-entries</code>, or <code>--changed-since</code>, the workspace directory is not read.
+            <code>--production</code>) or scan-only keys in <code>--config</code>. Does not auto-discover
+            <code>code-inventory.json</code> so snapshot queries stay self-contained. When used without
+            <code>--package-entries</code>, <code>--workspace-entries</code>, or <code>--changed-since</code>, the
+            workspace directory is not read.
           </dd>
           <dt><code>--diff before-inventory-json</code></dt>
           <dd>
@@ -223,6 +240,63 @@
           <dt><code>-h</code>, <code>--help</code></dt>
           <dd>Print usage and exit.</dd>
         </dl>
+        <h2 id="config">Project configuration</h2>
+        <p>
+          Place a static JSON <code>code-inventory.json</code> file in the scan root to store project defaults without
+          executing code. During live scans, the CLI auto-discovers <code>code-inventory.json</code> in
+          <code>[directory]</code> unless <code>--config</code> or <code>--no-config</code> is passed. When
+          <code>--from</code> is used without <code>--config</code>, auto-discovery is skipped so snapshot queries
+          remain independent of the current working directory. Paths and globs inside the config file are relative to
+          the scan root, matching the corresponding CLI options.
+        </p>
+        <pre><code>{
+  "projects": ["tsconfig.build.json"],
+  "exclude": ["**/generated/**"],
+  "scopes": {
+    "test": ["qa/**"],
+    "tooling": ["scripts/**"],
+    "production": ["src/**"]
+  },
+  "entries": ["src/index.ts"],
+  "entryExports": true,
+  "strict": true
+}</code></pre>
+        <dl>
+          <dt><code>$schema</code> (string, optional)</dt>
+          <dd>Allowed for editor schema hints and ignored at runtime. Any other unknown top-level key is rejected.</dd>
+          <dt><code>projects</code> (<code>string[]</code>)</dt>
+          <dd>
+            Default TypeScript or JavaScript configs relative to the scan root. Replaced when <code>--project</code> is
+            passed on the CLI.
+          </dd>
+          <dt><code>exclude</code> (<code>string[]</code>)</dt>
+          <dd>Default exclude globs. Concatenated with any <code>--exclude</code> flags passed on the CLI.</dd>
+          <dt><code>scopes</code> (<code>{ test?: string[]; tooling?: string[]; production?: string[] }</code>)</dt>
+          <dd>
+            Default scope override globs. Unknown keys inside <code>scopes</code> are rejected. Each list is
+            concatenated with the matching <code>--test</code>, <code>--tooling</code>, or <code>--production</code> CLI
+            flags.
+          </dd>
+          <dt>
+            <code>entries</code>, <code>entryGlobs</code>, <code>entrySymbols</code> (<code>string[]</code>) ·
+            <code>packageEntries</code>, <code>workspaceEntries</code>, <code>nextRoutes</code>, <code>nextApp</code>
+            (<code>boolean</code>)
+          </dt>
+          <dd>
+            Default entry selection for reachability and <code>--path</code> queries. Ignored when running standalone
+            non-entry queries (<code>--symbol</code>, <code>--callers</code>, <code>--callees</code>,
+            <code>--changed-since</code>, <code>--diff</code>) so configured entry defaults do not conflict with ad-hoc
+            queries. Passing any entry-selecting CLI flag replaces the config’s entry-selecting fields instead of mixing
+            them.
+          </dd>
+          <dt><code>entryExports</code>, <code>includeReads</code> (<code>boolean</code>)</dt>
+          <dd>
+            Default entry traversal flags. Ignored for standalone non-entry queries; otherwise enabled when set in
+            either config or CLI (with config <code>entryExports</code> applying when file entries are selected).
+          </dd>
+          <dt><code>strict</code> (<code>boolean</code>)</dt>
+          <dd>Exit with code 2 on partial scans when enabled in either config or CLI (<code>--strict</code>).</dd>
+        </dl>
         <h2 id="exit-codes">Exit codes</h2>
         <dl>
           <dt><code>0</code> · Success</dt>
@@ -339,11 +413,14 @@
         </p>
         <h2>Consuming the 0.x API</h2>
         <p>
-          The package root exports scan, usages, findings, callers, callees, reachability, packageEntries, entryPath,
-          and diffInventories. scan reads a directory synchronously. The other queries operate on its inventory or
-          reachability report, except packageEntries(directory, inventory), which also reads the matching manifest and
-          build configuration. callers(inventory, selector, options?) and callees(inventory, selector, options?)
-          traverse resolved call, construction, and JSX edges in reverse or forward breadth-first order with an optional
+          The package root exports scan, loadConfig, usages, findings, callers, callees, reachability, packageEntries,
+          entryPath, and diffInventories. scan reads a directory synchronously. loadConfig(directory, explicitPath?)
+          reads and strictly validates a static JSON ProjectConfig from explicitPath (resolved relative to
+          process.cwd()) or auto-discovers code-inventory.json in directory (returning null when absent). The other
+          queries operate on its inventory or reachability report, except packageEntries(directory, inventory), which
+          also reads the matching manifest and build configuration. callers(inventory, selector, options?) and
+          callees(inventory, selector, options?) traverse resolved call, construction, and JSX edges in reverse or
+          forward breadth-first order with an optional
           <code>{ maxDepth }</code> limit. workspaceEntries(directory, inventory) reads <code>package.json</code>
           <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and returns manifest origins.
           nextRouteEntries(inventory) returns route files and handler IDs. nextAppEntries(inventory) returns Next.js App
