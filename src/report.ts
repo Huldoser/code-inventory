@@ -99,11 +99,21 @@ export function markdown(inventory: Inventory): string {
 /** Display candidate declarations and expose each reached edge with its source location in Markdown. */
 export function reachabilityText(report: Reachability, detailed: boolean): string {
   const missing = report.declarations.filter((symbol) => symbol.status === 'no-known-path');
+  const indirect = report.indirectlyReferenced ?? [];
+  const indirectIds = new Set(indirect.map((symbol) => symbol.id));
+  const unreferenced = missing.filter((symbol) => !indirectIds.has(symbol.id));
+  const countsLine =
+    report.declarations.length -
+    missing.length +
+    ' reachable declarations, ' +
+    missing.length +
+    ' with no known path' +
+    (indirect.length ? ` (${indirect.length} referenced via read from reached code)` : '');
   const lines = [
     ...(report.entries.length ? ['Entry files: ' + report.entries.join(', ')] : []),
     ...(report.entryOrigins ?? []).map((origin) => origin.file + ' from ' + origin.manifest + ' ' + origin.field),
     ...(report.entrySymbols?.length ? ['Assumed invocations: ' + report.entrySymbols.join(', ')] : []),
-    report.declarations.length - missing.length + ' reachable declarations, ' + missing.length + ' with no known path',
+    countsLine,
     'Analysis: ' + report.completeness + '; ' + report.diagnostics.length + ' diagnostics',
   ];
   if (detailed) {
@@ -127,11 +137,37 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
           : '- Entry ' + escapeMarkdown(node.id),
       );
     }
+    if (indirect.length) {
+      lines.push('', '## Referenced via read from reached code', '');
+      for (const symbol of indirect) {
+        const sites = symbol.references
+          .map((ref) => `${escapeMarkdown(ref.from)} at ${escapeMarkdown(ref.location.file)}:${ref.location.line}`)
+          .join(', ');
+        lines.push(
+          `- ${escapeMarkdown(symbol.name)} at ${escapeMarkdown(symbol.location.file)}:${symbol.location.line} (read from ${sites})`,
+        );
+      }
+    }
     lines.push('', '## Declarations with no known path', '');
-  }
-  for (const symbol of missing) {
-    const line = symbol.name + ' at ' + symbol.location.file + ':' + symbol.location.line;
-    lines.push('- ' + (detailed ? escapeMarkdown(line) : line));
+    for (const symbol of unreferenced) {
+      const line = symbol.name + ' at ' + symbol.location.file + ':' + symbol.location.line;
+      lines.push('- ' + escapeMarkdown(line));
+    }
+  } else {
+    if (indirect.length) {
+      lines.push('', 'Referenced via read from reached code:');
+      for (const symbol of indirect) {
+        const sites = symbol.references
+          .map((ref) => `${ref.from} at ${ref.location.file}:${ref.location.line}`)
+          .join(', ');
+        lines.push(`- ${symbol.name} at ${symbol.location.file}:${symbol.location.line} (read from ${sites})`);
+      }
+      if (unreferenced.length) lines.push('', 'No known path:');
+    }
+    for (const symbol of unreferenced) {
+      const line = symbol.name + ' at ' + symbol.location.file + ':' + symbol.location.line;
+      lines.push('- ' + line);
+    }
   }
   return [...lines, '', ...report.limitations].join('\n') + '\n';
 }

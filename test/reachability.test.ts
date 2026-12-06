@@ -1,9 +1,11 @@
 import { Ajv } from 'ajv';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { expect, it } from 'vitest';
-import { entryPath, packageEntries, reachability, scan, usages } from '../src/index.ts';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { expect, it, onTestFinished } from 'vitest';
+import { entryPath, packageEntries, reachability, scan, usages, type Reachability } from '../src/index.ts';
+import { reachabilityText } from '../src/report.ts';
 
 const root = resolve(import.meta.dirname, 'fixtures/reachability');
 const inventory = scan(root);
@@ -291,4 +293,245 @@ it('traces callable exports and re-exports from selected entry files when entryE
   expect(() => reachability(pkgInventory, [], { entryExports: true, entrySymbols: ['publicApi'] })).toThrow(
     'Select at least one entry file',
   );
+});
+
+it('reports declarations read from reached code and optionally traverses read edges with includeReads', () => {
+  const readsRoot = resolve(import.meta.dirname, 'fixtures/reachability-reads');
+  const readsInventory = scan(readsRoot);
+  expect(readsInventory.diagnostics).toEqual([]);
+  const validate = new Ajv({ strictTypes: false }).compile(
+    JSON.parse(readFileSync(new URL('../docs/report-schema.json', import.meta.url), 'utf8')),
+  );
+
+  const runId = usages(readsInventory, 'run').symbol.id;
+  const handleItemId = usages(readsInventory, 'handleItem').symbol.id;
+  const helperId = usages(readsInventory, 'helper').symbol.id;
+  const onReadyId = usages(readsInventory, 'onReady').symbol.id;
+
+  const defaultReport = reachability(readsInventory, ['main.ts']);
+  expect(validate(defaultReport), JSON.stringify(validate.errors)).toBe(true);
+  expect(defaultReport.declarations.filter((s) => s.status === 'reachable').map((s) => s.name)).toEqual(['run']);
+  expect(
+    defaultReport.declarations
+      .filter((s) => s.status === 'no-known-path')
+      .map((s) => s.name)
+      .sort(),
+  ).toEqual(['deadFn', 'handleItem', 'helper', 'onReady', 'onlyReadFromDead', 'unreachedReader']);
+  expect(defaultReport.indirectlyReferenced).toEqual([
+    {
+      id: onReadyId,
+      name: 'onReady',
+      location: expect.objectContaining({ file: 'handlers.ts', line: 9 }),
+      references: [{ from: 'module:main.ts', location: expect.objectContaining({ file: 'main.ts', line: 3 }) }],
+    },
+    {
+      id: handleItemId,
+      name: 'handleItem',
+      location: expect.objectContaining({ file: 'handlers.ts', line: 5 }),
+      references: [{ from: runId, location: expect.objectContaining({ file: 'main.ts', line: 6 }) }],
+    },
+  ]);
+
+  const withReads = reachability(readsInventory, ['main.ts'], { includeReads: true });
+  expect(validate(withReads), JSON.stringify(validate.errors)).toBe(true);
+  expect('indirectlyReferenced' in withReads).toBe(false);
+  expect(
+    withReads.declarations
+      .filter((s) => s.status === 'reachable')
+      .map((s) => s.name)
+      .sort(),
+  ).toEqual(['handleItem', 'helper', 'onReady', 'run']);
+  expect(
+    withReads.declarations
+      .filter((s) => s.status === 'no-known-path')
+      .map((s) => s.name)
+      .sort(),
+  ).toEqual(['deadFn', 'onlyReadFromDead', 'unreachedReader']);
+  expect(entryPath(withReads, helperId)).toEqual([
+    { id: 'module:main.ts', via: null },
+    {
+      id: runId,
+      via: { from: 'module:main.ts', kind: 'call', location: expect.objectContaining({ file: 'main.ts', line: 9 }) },
+    },
+    {
+      id: handleItemId,
+      via: { from: runId, kind: 'read', location: expect.objectContaining({ file: 'main.ts', line: 6 }) },
+    },
+    {
+      id: helperId,
+      via: { from: handleItemId, kind: 'call', location: expect.objectContaining({ file: 'handlers.ts', line: 6 }) },
+    },
+  ]);
+  expect(entryPath(withReads, onReadyId)).toEqual([
+    { id: 'module:main.ts', via: null },
+    {
+      id: onReadyId,
+      via: { from: 'module:main.ts', kind: 'read', location: expect.objectContaining({ file: 'main.ts', line: 3 }) },
+    },
+  ]);
+
+  const basicInventory = scan(resolve(import.meta.dirname, 'fixtures/basic'));
+  const basicDefault = reachability(basicInventory, ['app.ts']);
+  expect('indirectlyReferenced' in basicDefault).toBe(false);
+  const basicWithReads = reachability(basicInventory, ['app.ts'], { includeReads: true });
+  expect(basicWithReads.reached.find((n) => n.id === usages(basicInventory, 'normalize').symbol.id)?.via?.kind).toBe(
+    'call',
+  );
+});
+
+it('formats indirectly referenced declarations in summary and escaped Markdown reports', () => {
+  const readsRoot = resolve(import.meta.dirname, 'fixtures/reachability-reads');
+  const readsInventory = scan(readsRoot);
+  const runId = usages(readsInventory, 'run').symbol.id;
+  const defaultReport = reachability(readsInventory, ['main.ts']);
+  const withReads = reachability(readsInventory, ['main.ts'], { includeReads: true });
+
+  const summaryDefault = reachabilityText(defaultReport, false);
+  expect(summaryDefault).toContain(
+    '1 reachable declarations, 6 with no known path (2 referenced via read from reached code)',
+  );
+  expect(summaryDefault).toContain('Referenced via read from reached code:');
+  expect(summaryDefault).toContain(`- handleItem at handlers.ts:5 (read from ${runId} at main.ts:6)`);
+  expect(summaryDefault).toContain('- onReady at handlers.ts:9 (read from module:main.ts at main.ts:3)');
+  expect(summaryDefault).toContain('No known path:');
+  const [, remainingSummary] = summaryDefault.split('No known path:');
+  expect(remainingSummary).toContain('- deadFn at handlers.ts:13');
+  expect(remainingSummary).not.toContain('handleItem');
+  expect(remainingSummary).not.toContain('onReady');
+
+  const mdDefault = reachabilityText(defaultReport, true);
+  expect(mdDefault).toContain('## Referenced via read from reached code');
+  expect(mdDefault).toContain(`- handleItem at handlers.ts:5 (read from ${runId} at main.ts:6)`);
+  const [, remainingMd] = mdDefault.split('## Declarations with no known path');
+  expect(remainingMd).toContain('- deadFn at handlers.ts:13');
+  expect(remainingMd).not.toContain('handleItem');
+
+  const summaryWithReads = reachabilityText(withReads, false);
+  expect(summaryWithReads).toContain('4 reachable declarations, 3 with no known path\n');
+  expect(summaryWithReads).not.toContain('Referenced via read from reached code');
+  const mdWithReads = reachabilityText(withReads, true);
+  expect(mdWithReads).toContain('(read at main.ts:6)');
+  expect(mdWithReads).not.toContain('## Referenced via read from reached code');
+
+  const synthetic: Reachability = {
+    snapshotId: 'test',
+    entries: ['entry.ts'],
+    completeness: 'complete',
+    diagnostics: [],
+    reached: [{ id: 'module:entry.ts', via: null }],
+    declarations: [
+      {
+        id: 'a|b.ts:0:function',
+        name: 'cb<x>`&|',
+        location: { file: 'a|b.ts', start: 0, end: 10, line: 1, column: 1 },
+        status: 'no-known-path',
+      },
+    ],
+    indirectlyReferenced: [
+      {
+        id: 'a|b.ts:0:function',
+        name: 'cb<x>`&|',
+        location: { file: 'a|b.ts', start: 0, end: 10, line: 1, column: 1 },
+        references: [
+          {
+            from: 'module:src/<e>|`&.ts',
+            location: { file: 'src/<e>|`&.ts', start: 0, end: 5, line: 2, column: 1 },
+          },
+        ],
+      },
+    ],
+    limitations: [],
+  };
+  const escaped = reachabilityText(synthetic, true);
+  expect(escaped).toContain(
+    '- cb&lt;x&gt;&#96;&amp;&#124; at a&#124;b.ts:1 (read from module:src/&lt;e&gt;&#124;&#96;&amp;.ts at src/&lt;e&gt;&#124;&#96;&amp;.ts:2)',
+  );
+  expect(escaped).not.toContain('cb<x>');
+});
+
+it('supports --include-reads in the CLI with --entry, --path, and --from', () => {
+  const readsRoot = resolve(import.meta.dirname, 'fixtures/reachability-reads');
+  const readsInventory = scan(readsRoot);
+  const cli = resolve(import.meta.dirname, '../dist/cli.js');
+  const dir = mkdtempSync(join(tmpdir(), 'inventory-reads-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const saved = join(dir, 'inventory.json');
+  writeFileSync(saved, JSON.stringify(readsInventory));
+  const validate = new Ajv({ strictTypes: false }).compile(
+    JSON.parse(readFileSync(new URL('../docs/report-schema.json', import.meta.url), 'utf8')),
+  );
+
+  const jsonRes = spawnSync(
+    process.execPath,
+    [cli, readsRoot, '--entry', 'main.ts', '--include-reads', '--format', 'json'],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  expect(jsonRes.status).toBe(0);
+  expect(jsonRes.stderr).toBe('');
+  const parsed = JSON.parse(jsonRes.stdout);
+  expect(validate(parsed), JSON.stringify(validate.errors)).toBe(true);
+  expect(parsed).toEqual(reachability(readsInventory, ['main.ts'], { includeReads: true }));
+
+  const pathRes = spawnSync(
+    process.execPath,
+    [cli, '--from', saved, '--entry', 'main.ts', '--include-reads', '--path', 'helper', '--format', 'json'],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  expect(pathRes.status).toBe(0);
+  expect(pathRes.stderr).toBe('');
+  const parsedPath = JSON.parse(pathRes.stdout);
+  expect(validate(parsedPath), JSON.stringify(validate.errors)).toBe(true);
+  expect(parsedPath.path.map((n: { via: { kind: string } | null }) => n.via?.kind ?? null)).toEqual([
+    null,
+    'call',
+    'read',
+    'call',
+  ]);
+
+  const summaryRes = spawnSync(process.execPath, [cli, '--from', saved, '--entry', 'main.ts', '--format', 'summary'], {
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  expect(summaryRes.status).toBe(0);
+  expect(summaryRes.stdout).toContain('2 referenced via read from reached code');
+});
+
+it.each([
+  { label: 'without an entry option', args: ['--include-reads'], expected: 'Select at least one entry point' },
+  {
+    label: 'with --symbol',
+    args: ['--entry', 'main.ts', '--include-reads', '--symbol', 'run'],
+    expected: 'Select either entry points or --symbol.',
+  },
+  {
+    label: 'with --symbol and no entry',
+    args: ['--include-reads', '--symbol', 'run'],
+    expected: '--include-reads cannot be combined with --symbol.',
+  },
+  {
+    label: 'with --changed-since',
+    args: ['--entry', 'main.ts', '--include-reads', '--changed-since', 'HEAD'],
+    expected: '--changed-since cannot be combined',
+  },
+  {
+    label: 'with --callers',
+    args: ['--include-reads', '--callers', 'run'],
+    expected: '--callers and --callees cannot be combined',
+  },
+  {
+    label: 'with --callees',
+    args: ['--include-reads', '--callees', 'run'],
+    expected: '--callers and --callees cannot be combined',
+  },
+  {
+    label: 'with --diff',
+    args: ['--include-reads', '--diff', 'before.json'],
+    expected: '--diff cannot be combined',
+  },
+])('rejects --include-reads $label', ({ args, expected }) => {
+  const readsRoot = resolve(import.meta.dirname, 'fixtures/reachability-reads');
+  const cli = resolve(import.meta.dirname, '../dist/cli.js');
+  const result = spawnSync(process.execPath, [cli, readsRoot, ...args], { encoding: 'utf8', timeout: 10000 });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(expected);
 });

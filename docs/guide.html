@@ -116,7 +116,9 @@ node dist/cli.js --from inventory.json --callees main</code></pre>
         <pre><code>node dist/cli.js --from inventory.json --entry app.ts --path normalize</code></pre>
         <p>
           Consider other entry points, callbacks, framework dispatch, and external consumers before removing a
-          declaration.
+          declaration. Unreached declarations passed as callbacks or otherwise read from reached code are listed
+          separately under <em>Referenced via read from reached code</em>; add <code>--include-reads</code> to follow
+          resolved <code>read</code> edges as well.
         </p>
         <h2 id="self-scan">Read a partial scan</h2>
         <p>After building from source, scan the CLI itself from the repository root.</p>
