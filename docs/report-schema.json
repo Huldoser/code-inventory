@@ -19,6 +19,9 @@
     },
     {
       "$ref": "#/definitions/callGraphReport"
+    },
+    {
+      "$ref": "#/definitions/diffReport"
     }
   ],
   "definitions": {
@@ -702,6 +705,172 @@
         },
         "truncated": {
           "type": "boolean"
+        }
+      }
+    },
+    "diffSnapshotSummary": {
+      "type": "object",
+      "required": ["snapshotId", "completeness", "diagnostics"],
+      "properties": {
+        "snapshotId": {
+          "type": "string"
+        },
+        "completeness": {
+          "enum": ["complete", "partial"]
+        },
+        "diagnostics": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "diffFinding": {
+      "type": "object",
+      "required": ["symbol", "kind", "message", "uncertainty"],
+      "properties": {
+        "symbol": {
+          "$ref": "#/definitions/symbol"
+        },
+        "kind": {
+          "enum": ["no-references-found", "exported-without-local-usage"]
+        },
+        "message": {
+          "type": "string"
+        },
+        "uncertainty": {
+          "type": "boolean"
+        }
+      }
+    },
+    "diagnosticDelta": {
+      "type": "object",
+      "required": ["code", "before", "after", "delta"],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "before": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "delta": {
+          "type": "integer"
+        }
+      }
+    },
+    "diffReport": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "kind",
+        "before",
+        "after",
+        "files",
+        "symbols",
+        "exports",
+        "findings",
+        "diagnostics"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "inventory-diff"
+        },
+        "before": {
+          "$ref": "#/definitions/diffSnapshotSummary"
+        },
+        "after": {
+          "$ref": "#/definitions/diffSnapshotSummary"
+        },
+        "files": {
+          "type": "object",
+          "required": ["added", "removed", "modified"],
+          "properties": {
+            "added": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "removed": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "modified": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "symbols": {
+          "type": "object",
+          "required": ["added", "removed"],
+          "properties": {
+            "added": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/symbol"
+              }
+            },
+            "removed": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/symbol"
+              }
+            }
+          }
+        },
+        "exports": {
+          "type": "object",
+          "required": ["added", "removed"],
+          "properties": {
+            "added": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "removed": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "findings": {
+          "type": "object",
+          "required": ["added", "removed"],
+          "properties": {
+            "added": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/diffFinding"
+              }
+            },
+            "removed": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/diffFinding"
+              }
+            }
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/diagnosticDelta"
+          }
         }
       }
     },

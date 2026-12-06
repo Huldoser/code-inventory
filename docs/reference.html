@@ -54,11 +54,23 @@
           <dd>
             Load a previously saved <code>schemaVersion</code> 1 full inventory JSON file and run queries
             (<code>--symbol</code>, <code>--callers</code>, <code>--callees</code>, entry reachability,
-            <code>--path</code>, <code>--changed-since</code>, summary, Markdown, JSON, and <code>--strict</code>)
-            without rescanning source files. Cannot be combined with scan-time options (<code>--project</code>,
-            <code>--exclude</code>, <code>--test</code>, <code>--tooling</code>, <code>--production</code>). When used
-            without <code>--package-entries</code>, <code>--workspace-entries</code>, or <code>--changed-since</code>,
-            the workspace directory is not read.
+            <code>--path</code>, <code>--changed-since</code>, <code>--diff</code>, summary, Markdown, JSON, and
+            <code>--strict</code>) without rescanning source files. Cannot be combined with scan-time options
+            (<code>--project</code>, <code>--exclude</code>, <code>--test</code>, <code>--tooling</code>,
+            <code>--production</code>). When used without <code>--package-entries</code>,
+            <code>--workspace-entries</code>, or <code>--changed-since</code>, the workspace directory is not read.
+          </dd>
+          <dt><code>--diff before-inventory-json</code></dt>
+          <dd>
+            Compare a saved <code>schemaVersion</code> 1 full inventory snapshot against either a live scan of
+            <code>[directory]</code> or a second saved snapshot provided with <code>--from</code>. Reports added,
+            removed, and modified analyzed files, added and removed declarations (matched structurally by file,
+            container chain, kind, and normalized name so line shifts do not churn unchanged symbols), export changes,
+            newly introduced and resolved absent-reference findings, and diagnostic code deltas. Supports summary,
+            Markdown (escaping source-controlled strings for PR/CI reports), and JSON output, plus
+            <code>--output</code> and <code>--strict</code> (exit code 2 when <code>after.completeness</code> is
+            <code>partial</code>). Cannot be combined with entry options, <code>--symbol</code>, <code>--path</code>,
+            <code>--callers</code>, <code>--callees</code>, <code>--depth</code>, or <code>--changed-since</code>.
           </dd>
           <dt><code>--project config</code></dt>
           <dd>
@@ -291,23 +303,31 @@
           or <code>callees</code>), <code>target</code>, <code>maxDepth</code> (non-negative integer or
           <code>null</code>), <code>nodes</code> (breadth-first shortest-distance nodes with <code>id</code>,
           <code>depth</code>, <code>symbol</code>, <code>scope</code>, and <code>via</code> carrying <code>peer</code>,
-          <code>kind</code>, and <code>location</code>), and <code>truncated</code>.
+          <code>kind</code>, and <code>location</code>), and <code>truncated</code>. A snapshot diff
+          (<code>--diff</code>) returns <code>schemaVersion</code> 1, <code>kind</code> <code>inventory-diff</code>,
+          <code>before</code> and <code>after</code> summaries (<code>snapshotId</code>, <code>completeness</code>, and
+          <code>diagnostics</code> count), <code>files</code> (<code>added</code>, <code>removed</code>,
+          <code>modified</code>), <code>symbols</code> (<code>added</code>, <code>removed</code>),
+          <code>exports</code> (<code>added</code>, <code>removed</code>), <code>findings</code> (<code>added</code>,
+          <code>removed</code>), and non-zero <code>diagnostics</code> deltas (<code>code</code>, <code>before</code>,
+          <code>after</code>, <code>delta</code>).
         </p>
         <h2>Consuming the 0.x API</h2>
         <p>
-          The package root exports scan, usages, findings, callers, callees, reachability, packageEntries and entryPath.
-          scan reads a directory synchronously. The other queries operate on its inventory or reachability report,
-          except packageEntries(directory, inventory), which also reads the matching manifest and build configuration.
-          callers(inventory, selector, options?) and callees(inventory, selector, options?) traverse resolved call,
-          construction, and JSX edges in reverse or forward breadth-first order with an optional
+          The package root exports scan, usages, findings, callers, callees, reachability, packageEntries, entryPath,
+          and diffInventories. scan reads a directory synchronously. The other queries operate on its inventory or
+          reachability report, except packageEntries(directory, inventory), which also reads the matching manifest and
+          build configuration. callers(inventory, selector, options?) and callees(inventory, selector, options?)
+          traverse resolved call, construction, and JSX edges in reverse or forward breadth-first order with an optional
           <code>{ maxDepth }</code> limit. workspaceEntries(directory, inventory) reads <code>package.json</code>
           <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and returns manifest origins.
           nextRouteEntries(inventory) returns route files and handler IDs. changeImpact(directory, base, inventory)
-          queries Git against the current matching scan and returns the structured change report. Pass the
-          packageEntries result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest
-          path, including the selected file or invocation root and target, or null for an unreached ID. Select the ID
-          with usages. Each non-root node carries the edge kind and source location. summary, usageText, callGraphText,
-          markdown, and changeImpactMarkdown(report, inventory) render display text.
+          queries Git against the current matching scan and returns the structured change report.
+          diffInventories(before, after) compares two snapshots structurally without rescanning. Pass the packageEntries
+          result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest path, including
+          the selected file or invocation root and target, or null for an unreached ID. Select the ID with usages. Each
+          non-root node carries the edge kind and source location. summary, usageText, callGraphText, diffText,
+          markdown, changeImpactMarkdown(report, inventory), and diffMarkdown(diff) render display text.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>
@@ -355,12 +375,20 @@
             <code>module:&lt;file&gt;</code> caller), <code>scope</code>, and <code>via</code> step (<code>peer</code>,
             <code>kind</code>, and <code>location</code>).
           </dd>
+          <dt>Inventory diff</dt>
+          <dd>
+            Require <code>schemaVersion === 1</code> and <code>kind === 'inventory-diff'</code>. Read
+            <code>before</code> and <code>after</code> for snapshot IDs, completeness, and diagnostic counts, and
+            inspect <code>files</code>, <code>symbols</code>, <code>exports</code>, <code>findings</code>, and
+            <code>diagnostics</code> for deterministic structural deltas.
+          </dd>
         </dl>
         <p>
-          All report shapes carry <code>snapshotId</code>, <code>completeness</code> and <code>diagnostics</code>. Keep
-          the matching inventory or its producer metadata with a saved query. Treat IDs as opaque and join records only
-          within the same snapshot. A fresh scan with an improved resolver can produce different IDs, counts, paths or
-          diagnostics for the same source.
+          All single-snapshot report shapes carry <code>snapshotId</code>, <code>completeness</code> and
+          <code>diagnostics</code>; inventory-diff reports carry those summaries for both <code>before</code> and
+          <code>after</code>. Keep the matching inventory or its producer metadata with a saved query. Treat IDs as
+          opaque and join records only within the same snapshot. A fresh scan with an improved resolver can produce
+          different IDs, counts, paths or diagnostics for the same source.
         </p>
         <p>
           Within schema version 1, readers can rely on required fields and their documented meanings. Producers may add
