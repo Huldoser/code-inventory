@@ -17,7 +17,7 @@ export type { Reachability, IndirectReference } from './reachability.ts';
 export { packageEntries, workspaceEntries } from './package-entries.ts';
 export { changeImpact, changeImpactMarkdown } from './change-impact.ts';
 export type { ChangeImpact } from './change-impact.ts';
-export { nextRouteEntries } from './next-routes.ts';
+export { nextAppEntries, nextRouteEntries } from './next-routes.ts';
 export { callers, callees } from './call-graph.ts';
 export type { CallGraph, CallGraphNode, CallGraphOptions } from './call-graph.ts';
 export { diffInventories, diffText, diffMarkdown } from './diff.ts';

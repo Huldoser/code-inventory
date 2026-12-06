@@ -10,6 +10,7 @@ import {
   diffText,
   entryPath,
   workspaceEntries,
+  nextAppEntries,
   nextRouteEntries,
   packageEntries,
   reachability,
@@ -93,6 +94,7 @@ function main(): void {
       diff: { type: 'string' },
       'workspace-entries': { type: 'boolean' },
       'next-routes': { type: 'boolean' },
+      'next-app': { type: 'boolean' },
       'package-entries': { type: 'boolean' },
       'entry-exports': { type: 'boolean' },
       'include-reads': { type: 'boolean' },
@@ -118,7 +120,7 @@ function main(): void {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
+      'Usage: code-inventory [directory] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n',
     );
     return;
   }
@@ -136,7 +138,8 @@ function main(): void {
     values['entry-glob'] ||
     values['package-entries'] ||
     values['workspace-entries'] ||
-    values['next-routes'];
+    values['next-routes'] ||
+    values['next-app'];
   const entryQuery = fileEntryQuery || values['entry-symbol'] || values['entry-exports'];
   const base = values['changed-since'];
   const callGraphQuery = values.callers !== undefined || values.callees !== undefined;
@@ -248,16 +251,18 @@ function main(): void {
   } else {
     const origins = values['workspace-entries'] ? workspaceEntries(directory, inventory) : [];
     const routes = values['next-routes'] ? nextRouteEntries(inventory) : { files: [], symbols: [] };
+    const nextApp = values['next-app'] ? nextAppEntries(inventory) : { files: [], symbols: [] };
     const entries = [
       ...origins.map((origin) => origin.file),
       ...routes.files,
+      ...nextApp.files,
       ...(values.entry ?? []),
       ...(values['package-entries'] ? packageEntries(directory, inventory) : []),
     ];
     const paths = entryQuery
       ? reachability(inventory, entries, {
           entryGlobs: values['entry-glob'] ?? [],
-          entrySymbols: [...(values['entry-symbol'] ?? []), ...routes.symbols],
+          entrySymbols: [...(values['entry-symbol'] ?? []), ...routes.symbols, ...nextApp.symbols],
           entryExports: Boolean(values['entry-exports']),
           includeReads: Boolean(values['include-reads']),
         })

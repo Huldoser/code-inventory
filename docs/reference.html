@@ -133,6 +133,20 @@
             Select route.js and route.ts files under app or src/app in the scan root, excluding private folders. Model
             both module initialization and invocation of exported HTTP methods identified in each route file.
           </dd>
+          <dt><code>--next-app</code></dt>
+          <dd>
+            Select analyzed Next.js App Router convention files under <code>app</code> or
+            <code>src/app</code> (excluding folders starting with <code>_</code>) — route handlers (<code>route</code>),
+            UI conventions (<code>page</code>, <code>layout</code>, <code>template</code>, <code>error</code>,
+            <code>global-error</code>, <code>loading</code>, <code>not-found</code>, <code>default</code>,
+            <code>forbidden</code>, <code>unauthorized</code>), metadata routes (<code>opengraph-image</code>,
+            <code>twitter-image</code>, <code>icon</code>, <code>apple-icon</code>, <code>sitemap</code>,
+            <code>robots</code>, <code>manifest</code>), and root or <code>src/</code> <code>middleware</code>,
+            <code>proxy</code>, <code>instrumentation</code>, and <code>instrumentation-client</code> files. Models both
+            module initialization and invocation of directly resolved callable framework exports (functions, methods,
+            and constructors); unresolved or non-callable exports (such as wrapped components or plain objects) are
+            skipped while keeping the file's module root.
+          </dd>
           <dt><code>--package-entries</code></dt>
           <dd>
             Trace module initialization from the root package's exports (or main) and bin targets. All runtime
@@ -151,10 +165,10 @@
             externally, and add them to <code>entrySymbols</code> alongside any explicit
             <code>--entry-symbol</code> roots. Requires at least one file-selecting entry option such as
             <code>--entry</code>, <code>--entry-glob</code>, <code>--package-entries</code>,
-            <code>--workspace-entries</code>, or <code>--next-routes</code>. Exported functions, methods, constructors,
-            and classes are included; for exported classes, all directly contained constructors and methods are included
-            because visibility modifiers are not stored in snapshots. Non-callable exports such as types, interfaces,
-            enums, and plain values are skipped. Library callers can pass
+            <code>--workspace-entries</code>, <code>--next-routes</code>, or <code>--next-app</code>. Exported
+            functions, methods, constructors, and classes are included; for exported classes, all directly contained
+            constructors and methods are included because visibility modifiers are not stored in snapshots. Non-callable
+            exports such as types, interfaces, enums, and plain values are skipped. Library callers can pass
             <code>reachability(inventory, files, { entryExports: true })</code>.
           </dd>
           <dt><code>--entry-symbol name-or-id</code></dt>
@@ -193,11 +207,11 @@
             Show one shortest path from the selected entries to a target declaration, selected by exact unique name or
             snapshot ID. Requires at least one entry option (<code>--entry</code>, <code>--entry-glob</code>,
             <code>--entry-symbol</code>, <code>--entry-exports</code>, <code>--package-entries</code>,
-            <code>--workspace-entries</code>, or <code>--next-routes</code>) and cannot be combined with
-            <code>--symbol</code> or <code>--changed-since</code>. Supports summary and JSON output. The JSON report has
-            <code>schemaVersion</code> 1, <code>kind</code> <code>entry-path</code>, <code>snapshotId</code>,
-            <code>completeness</code>, <code>diagnostics</code>, <code>entries</code> (plus optional
-            <code>entrySymbols</code> and <code>entryOrigins</code>), <code>target</code>, and
+            <code>--workspace-entries</code>, <code>--next-routes</code>, or <code>--next-app</code>) and cannot be
+            combined with <code>--symbol</code> or <code>--changed-since</code>. Supports summary and JSON output. The
+            JSON report has <code>schemaVersion</code> 1, <code>kind</code> <code>entry-path</code>,
+            <code>snapshotId</code>, <code>completeness</code>, <code>diagnostics</code>, <code>entries</code> (plus
+            optional <code>entrySymbols</code> and <code>entryOrigins</code>), <code>target</code>, and
             <code>path</code> (ordered nodes from entry to target, or <code>null</code> when no path is known).
           </dd>
           <dt><code>--format summary|json|markdown</code></dt>
@@ -332,8 +346,9 @@
           traverse resolved call, construction, and JSX edges in reverse or forward breadth-first order with an optional
           <code>{ maxDepth }</code> limit. workspaceEntries(directory, inventory) reads <code>package.json</code>
           <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and returns manifest origins.
-          nextRouteEntries(inventory) returns route files and handler IDs. changeImpact(directory, base, inventory)
-          queries Git against the current matching scan and returns the structured change report.
+          nextRouteEntries(inventory) returns route files and handler IDs. nextAppEntries(inventory) returns Next.js App
+          Router convention files and directly resolved callable framework export IDs. changeImpact(directory, base,
+          inventory) queries Git against the current matching scan and returns the structured change report.
           diffInventories(before, after) compares two snapshots structurally without rescanning. Pass the packageEntries
           result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest path, including
           the selected file or invocation root and target, or null for an unreached ID. Select the ID with usages. Each
@@ -364,13 +379,14 @@
             In 0.3.0 this report has no <code>schemaVersion</code>. Validate it against the schema’s
             <code>entryReport</code> definition. File roots appear in <code>entries</code>. The optional
             <code>entrySymbols</code> lists assumed invocation roots (from <code>--entry-symbol</code>,
-            <code>--next-routes</code>, or <code>--entry-exports</code>). Use <code>reached</code> to reconstruct paths
-            and <code>declarations</code> to look up reachability status. When unreached declarations are read from
-            reached code, the optional <code>indirectlyReferenced</code> array lists each declaration and its reading
-            sites (omitted when empty). Step kinds in <code>reached[].via.kind</code> include module edges,
-            <code>call</code>, <code>construct</code>, <code>jsx</code>, and (with <code>--include-reads</code>)
-            <code>read</code>; <code>changes[].tests[].path[].kind</code> in change-impact reports includes
-            <code>call</code>, <code>construct</code>, and <code>jsx</code>.
+            <code>--next-routes</code>, <code>--next-app</code>, or <code>--entry-exports</code>). Use
+            <code>reached</code> to reconstruct paths and <code>declarations</code> to look up reachability status. When
+            unreached declarations are read from reached code, the optional <code>indirectlyReferenced</code> array
+            lists each declaration and its reading sites (omitted when empty). Step kinds in
+            <code>reached[].via.kind</code> include module edges, <code>call</code>, <code>construct</code>,
+            <code>jsx</code>, and (with <code>--include-reads</code>) <code>read</code>;
+            <code>changes[].tests[].path[].kind</code> in change-impact reports includes <code>call</code>,
+            <code>construct</code>, and <code>jsx</code>.
           </dd>
           <dt>Entry path query</dt>
           <dd>
