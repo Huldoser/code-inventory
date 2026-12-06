@@ -1,5 +1,5 @@
 import { Ajv } from 'ajv';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -272,6 +272,20 @@ describe('callers and callees (library)', () => {
 });
 
 describe('CLI --callers, --callees, and --depth', () => {
+  const basicInventory = scan(basicFixture);
+  let sharedDir = '';
+  let savedBasic = '';
+
+  beforeAll(() => {
+    sharedDir = mkdtempSync(join(tmpdir(), 'inventory-call-graph-cli-'));
+    savedBasic = join(sharedDir, 'basic.json');
+    writeFileSync(savedBasic, JSON.stringify(basicInventory));
+  });
+
+  afterAll(() => {
+    rmSync(sharedDir, { recursive: true, force: true });
+  });
+
   it('prints help listing --callers, --callees, and --depth', () => {
     const result = run('--help');
     expect(result.status).toBe(0);
@@ -280,7 +294,7 @@ describe('CLI --callers, --callees, and --depth', () => {
     expect(result.stdout).toContain('--depth n');
   });
 
-  it('runs --callers and --callees in summary and json formats matching the library', () => {
+  it('runs --callers in json and summary formats matching the library', () => {
     const inventory = scan(callGraphFixture);
 
     const callersJson = run(callGraphFixture, '--callers', 'leaf', '--format', 'json');
@@ -290,17 +304,21 @@ describe('CLI --callers, --callees, and --depth', () => {
     expect(validate(parsedCallers), JSON.stringify(validate.errors)).toBe(true);
     expect(parsedCallers).toEqual(callers(inventory, 'leaf'));
 
+    const callersSummary = run(callGraphFixture, '--callers', 'leaf', '--depth', '1');
+    expect(callersSummary.status).toBe(0);
+    expect(callersSummary.stderr).toBe('');
+    expect(callersSummary.stdout).toBe(callGraphText(callers(inventory, 'leaf', { maxDepth: 1 }), inventory));
+  });
+
+  it('runs --callees with --depth in json format matching the library', () => {
+    const inventory = scan(callGraphFixture);
+
     const calleesJson = run(callGraphFixture, '--callees', 'Screen', '--depth', '2', '--format', 'json');
     expect(calleesJson.status).toBe(0);
     expect(calleesJson.stderr).toBe('');
     const parsedCallees = JSON.parse(calleesJson.stdout);
     expect(validate(parsedCallees), JSON.stringify(validate.errors)).toBe(true);
     expect(parsedCallees).toEqual(callees(inventory, 'Screen', { maxDepth: 2 }));
-
-    const callersSummary = run(callGraphFixture, '--callers', 'leaf', '--depth', '1');
-    expect(callersSummary.status).toBe(0);
-    expect(callersSummary.stderr).toBe('');
-    expect(callersSummary.stdout).toBe(callGraphText(callers(inventory, 'leaf', { maxDepth: 1 }), inventory));
 
     const depthZero = run(callGraphFixture, '--callees', 'Screen', '--depth', '0', '--format', 'json');
     expect(depthZero.status).toBe(0);
@@ -311,11 +329,10 @@ describe('CLI --callers, --callees, and --depth', () => {
     expect(parsedZero.truncated).toBe(true);
   });
 
-  it('works with --from, --output, and --strict, and rejects saved call-graph reports in --from', () => {
+  it('works with --from and --output and rejects saved call-graph reports in --from', () => {
     const dir = makeTempDir('inventory-call-graph-');
     const saved = join(dir, 'inventory.json');
     const outReport = join(dir, 'callers.json');
-    const edgeSaved = join(dir, 'edge.json');
 
     expect(run(basicFixture, '--format', 'json', '--output', saved).status).toBe(0);
     const fromCallers = run('--from', saved, '--callers', 'normalize', '--format', 'json', '--output', outReport);
@@ -323,17 +340,21 @@ describe('CLI --callers, --callees, and --depth', () => {
     expect(fromCallers.stderr).toBe('');
     const written = JSON.parse(readFileSync(outReport, 'utf8'));
     expect(validate(written), JSON.stringify(validate.errors)).toBe(true);
-    expect(written).toEqual(callers(scan(basicFixture), 'normalize'));
+    expect(written).toEqual(callers(basicInventory, 'normalize'));
 
     // Passing a call-graph report back into --from is rejected cleanly
     const badFrom = run('--from', outReport, '--callers', 'normalize');
     expect(badFrom.status).toBe(1);
     expect(badFrom.stderr).toContain('"call-graph" report');
+  });
 
-    // --strict exits 2 on a partial snapshot while still outputting the call graph
+  it('preserves --strict exit code 2 when querying a partial snapshot', () => {
+    const dir = makeTempDir('inventory-call-graph-strict-');
+    const edgeSaved = join(dir, 'edge.json');
     const edgeInventory = scan(edgeFixture);
     writeFileSync(edgeSaved, JSON.stringify(edgeInventory));
     const exactSame = edgeInventory.symbols.find((symbol) => symbol.name === 'same')!;
+
     const strictResult = run('--from', edgeSaved, '--callers', exactSame.id, '--strict', '--format', 'json');
     expect(strictResult.status).toBe(2);
     expect(strictResult.stderr).toBe('');
@@ -343,63 +364,58 @@ describe('CLI --callers, --callees, and --depth', () => {
     expect(parsedStrict.target.id).toBe(exactSame.id);
   });
 
-  it('rejects malformed --depth values, duplicate directions, and unsupported formats', () => {
-    const dir = makeTempDir('inventory-call-graph-depth-errors-');
-    const saved = join(dir, 'basic.json');
-    const basicInventory = scan(basicFixture);
-    writeFileSync(saved, JSON.stringify(basicInventory));
+  it('rejects duplicate directions, standalone --depth, and markdown format', () => {
     const targetId = usages(basicInventory, 'normalize').symbol.id;
 
-    const both = run('--from', saved, '--callers', 'normalize', '--callees', 'normalize');
+    const both = run('--from', savedBasic, '--callers', 'normalize', '--callees', 'normalize');
     expect(both.status).toBe(1);
     expect(both.stderr).toContain('Select either --callers or --callees.');
 
-    const depthAlone = run('--from', saved, '--depth', '2');
+    const depthAlone = run('--from', savedBasic, '--depth', '2');
     expect(depthAlone.status).toBe(1);
     expect(depthAlone.stderr).toContain('--depth requires --callers or --callees.');
 
-    for (const badDepth of ['--depth=-1', '--depth=1.5', '--depth=abc', '--depth=', '--depth=2a', '--depth=+1']) {
-      const res = run('--from', saved, '--callers', 'normalize', badDepth);
-      expect(res.status).toBe(1);
-      expect(res.stderr).toContain('Invalid --depth value');
-    }
-    expect(run('--from', saved, '--callers', 'normalize', '--depth', '-1').status).toBe(1);
-
-    const mdCallers = run('--from', saved, '--callers', 'normalize', '--format', 'markdown');
+    const mdCallers = run('--from', savedBasic, '--callers', 'normalize', '--format', 'markdown');
     expect(mdCallers.status).toBe(1);
     expect(mdCallers.stderr).toContain('--callers and --callees support summary and json formats.');
 
-    const mdCallees = run('--from', saved, '--callees', targetId, '--format', 'markdown');
+    const mdCallees = run('--from', savedBasic, '--callees', targetId, '--format', 'markdown');
     expect(mdCallees.status).toBe(1);
     expect(mdCallees.stderr).toContain('--callers and --callees support summary and json formats.');
   });
 
-  it('rejects combining --callers or --callees with incompatible query options', () => {
-    const dir = makeTempDir('inventory-call-graph-combo-errors-');
-    const saved = join(dir, 'basic.json');
-    writeFileSync(saved, JSON.stringify(scan(basicFixture)));
+  it.each([
+    { label: '--depth=-1', args: ['--depth=-1'], expectedError: 'Invalid --depth value' },
+    { label: '--depth=1.5', args: ['--depth=1.5'], expectedError: 'Invalid --depth value' },
+    { label: '--depth=abc', args: ['--depth=abc'], expectedError: 'Invalid --depth value' },
+    { label: '--depth=', args: ['--depth='], expectedError: 'Invalid --depth value' },
+    { label: '--depth=2a', args: ['--depth=2a'], expectedError: 'Invalid --depth value' },
+    { label: '--depth=+1', args: ['--depth=+1'], expectedError: 'Invalid --depth value' },
+    { label: '--depth -1', args: ['--depth', '-1'], expectedError: '--depth' },
+  ])('rejects malformed depth option $label', ({ args, expectedError }) => {
+    const res = run('--from', savedBasic, '--callers', 'normalize', ...args);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain(expectedError);
+  });
 
-    const incompatibleFlags: string[][] = [
-      ['--symbol', 'normalize'],
-      ['--changed-since', 'HEAD'],
-      ['--path', 'normalize'],
-      ['--entry', 'app.ts'],
-      ['--entry-glob', '*.ts'],
-      ['--entry-symbol', 'main'],
-      ['--entry-exports'],
-      ['--package-entries'],
-      ['--workspace-entries'],
-      ['--next-routes'],
-    ];
+  it.each([
+    { name: '--symbol', flags: ['--symbol', 'normalize'] },
+    { name: '--changed-since', flags: ['--changed-since', 'HEAD'] },
+    { name: '--path', flags: ['--path', 'normalize'] },
+    { name: '--entry', flags: ['--entry', 'app.ts'] },
+    { name: '--entry-glob', flags: ['--entry-glob', '*.ts'] },
+    { name: '--entry-symbol', flags: ['--entry-symbol', 'main'] },
+    { name: '--entry-exports', flags: ['--entry-exports'] },
+    { name: '--package-entries', flags: ['--package-entries'] },
+    { name: '--workspace-entries', flags: ['--workspace-entries'] },
+    { name: '--next-routes', flags: ['--next-routes'] },
+  ])('rejects combining --callers or --callees with $name', ({ flags }) => {
+    const withCallers = run('--from', savedBasic, '--callers', 'normalize', ...flags);
+    expect(withCallers.status).toBe(1);
+    expect(withCallers.stderr).toContain('--callers and --callees cannot be combined');
 
-    for (const flags of incompatibleFlags) {
-      const withCallers = run('--from', saved, '--callers', 'normalize', ...flags);
-      expect(withCallers.status).toBe(1);
-      expect(withCallers.stderr).toContain('--callers and --callees cannot be combined');
-
-      const withCallees = run('--from', saved, '--callees', 'main', ...flags);
-      expect(withCallees.status).toBe(1);
-      expect(withCallees.stderr).toContain('--callers and --callees cannot be combined');
-    }
+    const withCallees = run('--from', savedBasic, '--callees', 'main', ...flags);
+    expect(withCallees.status).toBe(1);
+    expect(withCallees.stderr).toContain('--callers and --callees cannot be combined');
   });
 });
