@@ -101,11 +101,6 @@ async function runMcpCli(args: string[]): Promise<void> {
     throw new Error('--config cannot be combined with --no-config.');
   }
   const directory = positionals[0] ?? '.';
-  const loadedConfig = values['no-config']
-    ? null
-    : values.config !== undefined
-      ? (loadConfig(directory, values.config)?.config ?? null)
-      : (loadConfig(directory)?.config ?? null);
   const scanOptions: ScanOptions = {};
   if (values.project !== undefined) scanOptions.projects = values.project;
   if (values.exclude !== undefined) scanOptions.exclude = values.exclude;
@@ -119,7 +114,7 @@ async function runMcpCli(args: string[]): Promise<void> {
   const { runMcpStdio } = await import('./mcp.ts');
   runMcpStdio({
     directory,
-    config: loadedConfig,
+    ...(values.config !== undefined ? { configPath: values.config } : {}),
     ...(values['no-config'] ? { noConfig: true } : {}),
     scanOptions,
   });

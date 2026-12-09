@@ -1,6 +1,7 @@
+import { Ajv } from 'ajv';
 import { describe, it, expect, onTestFinished } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { callers, entryPath, loadConfig, reachability, scan, usages } from '../src/index.ts';
@@ -10,6 +11,9 @@ const basic = resolve(import.meta.dirname, 'fixtures/basic');
 const edge = resolve(import.meta.dirname, 'fixtures/edge');
 const entryExports = resolve(import.meta.dirname, 'fixtures/entry-exports');
 const projects = resolve(import.meta.dirname, 'fixtures/projects');
+const validateConfigSchema = new Ajv({ strictTypes: false }).compile(
+  JSON.parse(readFileSync(resolve(import.meta.dirname, '../docs/config-schema.json'), 'utf8')),
+);
 
 function run(args: string[], cwd?: string) {
   return spawnSync(process.execPath, ['--max-old-space-size=2048', cli, ...args], {
@@ -40,29 +44,28 @@ describe('loadConfig', () => {
   it('auto-discovers and validates code-inventory.json in the target directory', () => {
     const dir = makeTempDir('config-auto-');
     const configPath = join(dir, 'code-inventory.json');
-    writeFileSync(
-      configPath,
-      JSON.stringify({
-        $schema: 'https://example.com/code-inventory.schema.json',
-        projects: ['tsconfig.build.json'],
-        exclude: ['generated/**'],
-        scopes: {
-          test: ['qa/**'],
-          tooling: ['scripts/**'],
-          production: ['src/**'],
-        },
-        entries: ['src/index.ts'],
-        entryGlobs: ['src/routes/*.ts'],
-        entrySymbols: ['main'],
-        entryExports: true,
-        includeReads: true,
-        packageEntries: false,
-        workspaceEntries: false,
-        nextRoutes: false,
-        nextApp: true,
-        strict: true,
-      }),
-    );
+    const fullConfig = {
+      $schema: 'https://example.com/code-inventory.schema.json',
+      projects: ['tsconfig.build.json'],
+      exclude: ['generated/**'],
+      scopes: {
+        test: ['qa/**'],
+        tooling: ['scripts/**'],
+        production: ['src/**'],
+      },
+      entries: ['src/index.ts'],
+      entryGlobs: ['src/routes/*.ts'],
+      entrySymbols: ['main'],
+      entryExports: true,
+      includeReads: true,
+      packageEntries: false,
+      workspaceEntries: false,
+      nextRoutes: false,
+      nextApp: true,
+      strict: true,
+    };
+    expect(validateConfigSchema(fullConfig), JSON.stringify(validateConfigSchema.errors)).toBe(true);
+    writeFileSync(configPath, JSON.stringify(fullConfig));
 
     const loaded = loadConfig(dir);
     expect(loaded).toEqual({
@@ -127,6 +130,9 @@ describe('loadConfig', () => {
     const configPath = join(dir, 'code-inventory.json');
     writeFileSync(configPath, content);
     expect(() => loadConfig(dir)).toThrow(expectedMessage);
+    if (_label !== 'invalid JSON') {
+      expect(validateConfigSchema(JSON.parse(content))).toBe(false);
+    }
   });
 });
 

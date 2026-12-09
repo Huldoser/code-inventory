@@ -408,6 +408,16 @@ describe('MCP tools', () => {
     });
     expect(refreshed.snapshotId).not.toBe(afterCache.snapshotId);
     expect(refreshed.symbolCount).toBe(first.symbolCount + 2);
+
+    // Adding or updating code-inventory.json in the server root takes effect on refresh: true.
+    writeFileSync(join(dir, 'code-inventory.json'), JSON.stringify({ entries: ['app.ts'], exclude: ['spec.test.ts'] }));
+    const refreshedConfig = parseToolResult<{ analyzedFiles: number; excludedFiles: number }>(server, 'scan_summary', {
+      refresh: true,
+    });
+    expect(refreshedConfig.analyzedFiles).toBe(3);
+    expect(refreshedConfig.excludedFiles).toBe(1);
+    const configReachAfterRefresh = parseToolResult<{ entries: string[] }>(server, 'reachability');
+    expect(configReachAfterRefresh.entries).toEqual(['app.ts']);
   });
 
   it('returns isError: true for tool argument and execution errors', () => {
@@ -545,5 +555,83 @@ describe('CLI mcp subcommand (stdio end-to-end)', () => {
     });
     expect(scanDir.status).toBe(0);
     expect(scanDir.stdout).toContain('Code inventory: 4 analyzed files');
+  });
+
+  it('auto-discovers code-inventory.json in subdirectories when root has no config, unless --no-config is passed', async () => {
+    const workspaceRoot = makeTempDir('mcp-subdir-config-');
+    const pkgDir = join(workspaceRoot, 'packages', 'app');
+    cpSync(basic, pkgDir, { recursive: true });
+    writeFileSync(
+      join(pkgDir, 'code-inventory.json'),
+      JSON.stringify({ entries: ['app.ts'], exclude: ['spec.test.ts'] }),
+    );
+
+    const runCliMcp = async (extraArgs: string[]) => {
+      const child = spawn(process.execPath, ['--max-old-space-size=2048', cli, 'mcp', workspaceRoot, ...extraArgs], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.on('data', (chunk: string) => {
+        stderr += chunk;
+      });
+      const payload =
+        [
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'scan_summary', arguments: { directory: 'packages/app' } },
+          }),
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: { name: 'reachability', arguments: { directory: 'packages/app' } },
+          }),
+        ].join('\n') + '\n';
+      child.stdin.end(payload);
+      const exitCode = await new Promise<number | null>((resolveExit, rejectExit) => {
+        child.on('error', rejectExit);
+        child.on('close', (code) => resolveExit(code));
+      });
+      expect(exitCode).toBe(0);
+      expect(stderr).toBe('');
+      return stdout
+        .trim()
+        .split('\n')
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              id: number;
+              result: { content: { text: string }[]; isError?: boolean };
+            },
+        );
+    };
+
+    const withAuto = await runCliMcp([]);
+    const autoSummary = JSON.parse(withAuto[0]!.result.content[0]!.text) as {
+      analyzedFiles: number;
+      excludedFiles: number;
+    };
+    expect(autoSummary.analyzedFiles).toBe(3);
+    expect(autoSummary.excludedFiles).toBe(1);
+    expect(withAuto[1]!.result.isError).toBeUndefined();
+    const autoReach = JSON.parse(withAuto[1]!.result.content[0]!.text) as { entries: string[] };
+    expect(autoReach.entries).toEqual(['app.ts']);
+
+    const withNoConfig = await runCliMcp(['--no-config']);
+    const noConfigSummary = JSON.parse(withNoConfig[0]!.result.content[0]!.text) as {
+      analyzedFiles: number;
+      excludedFiles: number;
+    };
+    expect(noConfigSummary.analyzedFiles).toBe(4);
+    expect(noConfigSummary.excludedFiles).toBe(0);
+    expect(withNoConfig[1]!.result.isError).toBe(true);
   });
 });

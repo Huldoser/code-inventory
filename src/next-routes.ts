@@ -4,7 +4,7 @@ const methods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIO
 const callableKinds = new Set(['function', 'method', 'constructor']);
 const appConventions: readonly { pattern: RegExp; exports: ReadonlySet<string> }[] = [
   {
-    pattern: /^(?:src\/)?app\/(?:[^/]+\/)*route\.[jt]s$/,
+    pattern: /^(?:src\/)?app\/(?:[^/]+\/)*route\.[jt]sx?$/,
     exports: methods,
   },
   {
@@ -32,7 +32,7 @@ export function nextRouteEntries(inventory: Inventory) {
     .filter(
       (file) =>
         file.status === 'analyzed' &&
-        /^(?:src\/)?app\/(?:[^/]+\/)*route\.[jt]s$/.test(file.path) &&
+        /^(?:src\/)?app\/(?:[^/]+\/)*route\.[jt]sx?$/.test(file.path) &&
         !file.path.split('/').some((segment) => segment.startsWith('_')),
     )
     .map((file) => file.path);

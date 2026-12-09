@@ -438,22 +438,34 @@ function runReachabilityQuery(
 /** Create an in-process read-only MCP JSON-RPC 2.0 server with in-memory inventory caching. */
 export function createMcpServer(options: McpServerOptions = {}): McpServer {
   const defaultRoot = resolve(options.directory ?? '.');
+  const explicitConfigPath =
+    options.configPath !== undefined && options.configPath.trim() !== ''
+      ? resolve(options.configPath)
+      : options.configPath;
   const skipAutoConfig = options.noConfig === true || options.config === null;
-  const defaultConfig: ProjectConfig | null =
+  const loadDefaultConfig = (): ProjectConfig | null =>
     options.config !== undefined
       ? options.config
       : options.noConfig
         ? null
-        : options.configPath !== undefined
-          ? (loadConfig(defaultRoot, options.configPath)?.config ?? null)
+        : explicitConfigPath !== undefined
+          ? (loadConfig(defaultRoot, explicitConfigPath)?.config ?? null)
           : (loadConfig(defaultRoot)?.config ?? null);
+  let defaultConfig: ProjectConfig | null = loadDefaultConfig();
 
   const cache = new Map<string, Inventory>();
 
   function getSnapshot(directoryArg?: string, refresh = false) {
     const targetDir = directoryArg !== undefined ? resolve(defaultRoot, directoryArg) : defaultRoot;
-    const config =
-      targetDir === defaultRoot ? defaultConfig : skipAutoConfig ? null : (loadConfig(targetDir)?.config ?? null);
+    let config: ProjectConfig | null;
+    if (targetDir === defaultRoot) {
+      if (refresh && options.config === undefined && !options.noConfig) {
+        defaultConfig = loadDefaultConfig();
+      }
+      config = defaultConfig;
+    } else {
+      config = skipAutoConfig ? null : (loadConfig(targetDir)?.config ?? null);
+    }
     const effectiveScanOptions = mergeScanOptions(config, options.scanOptions);
     const cacheKey = `${targetDir}\0${JSON.stringify(effectiveScanOptions)}`;
     if (!refresh) {

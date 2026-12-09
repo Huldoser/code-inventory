@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "code-inventory project configuration",
+  "description": "Static JSON configuration for code-inventory (code-inventory.json).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema URL or path for editor validation and autocomplete."
+    },
+    "projects": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "TypeScript or JavaScript configuration files relative to the scan root."
+    },
+    "exclude": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Root-relative glob patterns excluding discovered source files."
+    },
+    "scopes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Root-relative glob patterns overriding default scope classification.",
+      "properties": {
+        "test": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Glob patterns classified as test scope."
+        },
+        "tooling": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Glob patterns classified as tooling scope."
+        },
+        "production": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Glob patterns classified as production scope."
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Default entry source files relative to the scan root."
+    },
+    "entryGlobs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Default root-relative glob patterns selecting entry source files."
+    },
+    "entrySymbols": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Default function, method, or constructor names or snapshot IDs assumed to be invoked."
+    },
+    "entryExports": {
+      "type": "boolean",
+      "description": "Assume callable declarations exported or re-exported from selected entry files may be invoked externally."
+    },
+    "includeReads": {
+      "type": "boolean",
+      "description": "Also follow resolved read references during entry-point reachability."
+    },
+    "packageEntries": {
+      "type": "boolean",
+      "description": "Select runtime entry files from the root package.json."
+    },
+    "workspaceEntries": {
+      "type": "boolean",
+      "description": "Select runtime entry files across npm or pnpm workspaces."
+    },
+    "nextRoutes": {
+      "type": "boolean",
+      "description": "Select Next.js App Router route files and exported HTTP handlers."
+    },
+    "nextApp": {
+      "type": "boolean",
+      "description": "Select Next.js App Router convention files and directly resolved callable framework exports."
+    },
+    "strict": {
+      "type": "boolean",
+      "description": "Exit with code 2 when a scan produces a partial report."
+    }
+  }
+}

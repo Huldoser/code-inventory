@@ -148,8 +148,10 @@
           </dd>
           <dt><code>--next-routes</code></dt>
           <dd>
-            Select route.js and route.ts files under app or src/app in the scan root, excluding private folders. Model
-            both module initialization and invocation of exported HTTP methods identified in each route file.
+            Select <code>route.js</code>, <code>route.jsx</code>, <code>route.ts</code>, and
+            <code>route.tsx</code> files under <code>app</code> or <code>src/app</code> in the scan root, excluding
+            private folders. Model both module initialization and invocation of exported HTTP methods identified in each
+            route file.
           </dd>
           <dt><code>--next-app</code></dt>
           <dd>
@@ -251,6 +253,7 @@
           the scan root, matching the corresponding CLI options.
         </p>
         <pre><code>{
+  "$schema": "./node_modules/code-inventory/docs/config-schema.json",
   "projects": ["tsconfig.build.json"],
   "exclude": ["**/generated/**"],
   "scopes": {
@@ -264,7 +267,11 @@
 }</code></pre>
         <dl>
           <dt><code>$schema</code> (string, optional)</dt>
-          <dd>Allowed for editor schema hints and ignored at runtime. Any other unknown top-level key is rejected.</dd>
+          <dd>
+            Allowed for editor validation and autocomplete using
+            <a href="config-schema.json"><code>docs/config-schema.json</code></a> and ignored at runtime. Any other
+            unknown top-level key is rejected.
+          </dd>
           <dt><code>projects</code> (<code>string[]</code>)</dt>
           <dd>
             Default TypeScript or JavaScript configs relative to the scan root. Replaced when <code>--project</code> is
@@ -318,9 +325,9 @@
         <p>
           Snapshots are cached in memory per resolved directory and effective scan options so follow-up queries answer
           immediately without rescanning. Every tool accepts optional <code>directory</code> (defaults to the server
-          root) and <code>refresh</code> (set to <code>true</code> to force a fresh scan;
-          <code>change_impact</code> defaults <code>refresh</code> to <code>true</code> so working-tree edits are always
-          current unless <code>refresh: false</code> is passed).
+          root) and <code>refresh</code> (set to <code>true</code> to force a fresh scan and reload
+          <code>code-inventory.json</code>; <code>change_impact</code> defaults <code>refresh</code> to
+          <code>true</code> so working-tree edits are always current unless <code>refresh: false</code> is passed).
         </p>
         <dl>
           <dt><code>scan_summary</code></dt>
