@@ -182,6 +182,36 @@ describe('Next.js App Router entry discovery', () => {
     expect(() => nextAppEntries(inventory)).toThrow('No analyzed Next.js App Router files.');
   });
 
+  it('recognizes route.tsx and route.jsx handlers in both nextRouteEntries and nextAppEntries', () => {
+    const root = makeTempProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', jsx: 'preserve', allowJs: true },
+        include: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],
+      }),
+      'app/api/og/route.tsx': ['function Badge() { return null; }', 'export function GET() { return <Badge />; }'].join(
+        '\n',
+      ),
+      'app/api/card/route.jsx': [
+        'function Card() { return null; }',
+        'export function POST() { return <Card />; }',
+      ].join('\n'),
+    });
+
+    const inventory = scan(root);
+    const routes = nextRouteEntries(inventory);
+    const app = nextAppEntries(inventory);
+    expect(routes.files).toEqual(['app/api/card/route.jsx', 'app/api/og/route.tsx']);
+    expect(app.files).toEqual(['app/api/card/route.jsx', 'app/api/og/route.tsx']);
+    expect(routes.symbols).toEqual(app.symbols);
+
+    const report = reachability(inventory, app.files, { entrySymbols: app.symbols });
+    const statusByName = new Map(report.declarations.map((decl) => [decl.name, decl.status]));
+    expect(statusByName.get('GET')).toBe('reachable');
+    expect(statusByName.get('Badge')).toBe('reachable');
+    expect(statusByName.get('POST')).toBe('reachable');
+    expect(statusByName.get('Card')).toBe('reachable');
+  });
+
   it('supports CLI --next-app with JSON schema validation, --from, --path, and --next-routes', () => {
     const inventory = scan(fixture);
     const app = nextAppEntries(inventory);
