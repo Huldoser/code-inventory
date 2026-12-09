@@ -155,18 +155,22 @@ function analyze(
     host.getCanonicalFileName,
     options,
   );
+  const resolvedModules = new Map<ts.Node, ts.ResolvedModuleFull | undefined>();
+  const redirectedReferences = new Map<string, ts.ResolvedProjectReference | undefined>();
   const program = ts.createProgram({
     ...programOptions,
     host: {
       ...host,
       resolveModuleNameLiterals(literals, from, redirect, settings, source) {
+        redirectedReferences.set(from, redirect);
         return literals.map((literal) => {
           const mode = ts.getModeForUsageLocation(source, literal, settings);
           const result = ts.resolveModuleName(literal.text, from, settings, host, resolutionCache, redirect, mode);
           const runtime = relativeJavaScript(from, literal.text, result.resolvedModule);
-          if (!runtime) return result;
-          resolvedJavaScript = true;
-          return { ...result, resolvedModule: runtime };
+          if (runtime) resolvedJavaScript = true;
+          const resolvedModule = runtime ?? result.resolvedModule;
+          resolvedModules.set(literal, resolvedModule);
+          return runtime ? { ...result, resolvedModule: runtime } : result;
         });
       },
     },
@@ -438,24 +442,35 @@ function analyze(
       });
       return;
     }
-    const resolved = ts.resolveModuleName(
-      specifier.text,
-      node.getSourceFile().fileName,
-      options,
-      ts.sys,
-    ).resolvedModule;
+    const sourceFile = node.getSourceFile();
+    let resolved: ts.ResolvedModuleFull | undefined;
+    if (resolvedModules.has(specifier)) {
+      resolved = resolvedModules.get(specifier);
+    } else {
+      const mode =
+        kind === 'require'
+          ? ts.ModuleKind.CommonJS
+          : kind === 'dynamic-import'
+            ? ts.ModuleKind.ESNext
+            : ts.getModeForUsageLocation(sourceFile, specifier, options);
+      const raw = ts.resolveModuleName(
+        specifier.text,
+        sourceFile.fileName,
+        options,
+        host,
+        resolutionCache,
+        redirectedReferences.get(sourceFile.fileName),
+        mode,
+      ).resolvedModule;
+      resolved = relativeJavaScript(sourceFile.fileName, specifier.text, raw) ?? raw;
+    }
     inventory.modules.push({
       callerId,
       specifier: specifier.text,
       kind,
       location: location(specifier),
       typeOnly,
-      resolvedFile: resolved
-        ? portablePath(
-            root,
-            (relativeJavaScript(node.getSourceFile().fileName, specifier.text, resolved) ?? resolved).resolvedFileName,
-          )
-        : null,
+      resolvedFile: resolved ? portablePath(root, resolved.resolvedFileName) : null,
     });
     if (!resolved && !isBuiltin(specifier.text))
       diagnostics.push({
