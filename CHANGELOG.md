@@ -1,5 +1,27 @@
 # code-inventory
 
+## 0.7.0
+
+### Minor Changes
+
+- [#32](https://github.com/Huldoser/code-inventory/pull/32) [`0bcf4ec`](https://github.com/Huldoser/code-inventory/commit/0bcf4ecd7e4c7fad862c56eb899499e72fe95b99) - Add transitive caller and callee graph queries (`--callers <name-or-id>`, `--callees <name-or-id>`, and optional `--depth <n>`) to the CLI and export `callers`, `callees`, `callGraphText`, and `CallGraph` from the library.
+
+- [#36](https://github.com/Huldoser/code-inventory/pull/36) [`dc959cb`](https://github.com/Huldoser/code-inventory/commit/dc959cbfea4e1aed0fe4d07d29646c99d0a3db10) - Add zero-dependency static JSON project configuration support (`code-inventory.json`, `--config <file>`, `--no-config`) to the CLI and export `loadConfig()` and `ProjectConfig` from the library.
+
+- [#37](https://github.com/Huldoser/code-inventory/pull/37) [`f2b5923`](https://github.com/Huldoser/code-inventory/commit/f2b592386097484c1221a9e7f4d3f53ed741c3f1) - Add a zero-dependency read-only MCP stdio server (`code-inventory mcp [directory]`) with in-memory snapshot caching and 9 static-analysis tools, and export `createMcpServer()` and `McpServerOptions` from the library.
+
+- [#35](https://github.com/Huldoser/code-inventory/pull/35) [`5189ca5`](https://github.com/Huldoser/code-inventory/commit/5189ca52617f240ed8d90bb6146cbb89a154ab47) - Add `--next-app` CLI option and `nextAppEntries(inventory)` library helper to trace Next.js App Router convention files (pages, layouts, route handlers, error/loading/not-found/template/default/metadata routes, middleware/proxy, and instrumentation) and their directly resolved callable framework exports.
+
+- [#34](https://github.com/Huldoser/code-inventory/pull/34) [`52c55d9`](https://github.com/Huldoser/code-inventory/commit/52c55d9959f767a3e03e55ebb00c184ae8d0bacb) - Distinguish unreached declarations read from reached code (such as callbacks and handler registrations) in `reachability()` reports (`indirectlyReferenced`, summary, and Markdown output), and add opt-in `--include-reads` / `includeReads` traversal of `read` edges.
+
+- [#33](https://github.com/Huldoser/code-inventory/pull/33) [`a69f23c`](https://github.com/Huldoser/code-inventory/commit/a69f23cf5c4f5c1d2308ebd6842945560a78bcb0) - Add snapshot diffing (`--diff <before-inventory-json>` against a live scan or `--from <after-inventory-json>`) to the CLI and export `diffInventories`, `diffText`, `diffMarkdown`, `InventoryDiff`, `DiffFinding`, and `DiagnosticDelta` from the library.
+
+### Patch Changes
+
+- [#41](https://github.com/Huldoser/code-inventory/pull/41) [`e570094`](https://github.com/Huldoser/code-inventory/commit/e57009484b72845628e1bb1abc44bfe64ccec82e) - Reuse the TypeScript program's resolved module literals (including `nodenext`/`node16` ESM/CJS usage mode, project-reference redirects, and module-resolution cache) when recording module edges in `scan()`, preventing false `unresolved-module` diagnostics and mismatched conditional export/import targets.
+
+- [#39](https://github.com/Huldoser/code-inventory/pull/39) [`4865757`](https://github.com/Huldoser/code-inventory/commit/4865757778066979de85519cc4e7b9f4afd76ab2) - Recognize `route.tsx` and `route.jsx` handlers in `--next-routes` and `--next-app`, ship `docs/config-schema.json` for `code-inventory.json` editor validation, and preserve subdirectory `code-inventory.json` auto-discovery and `refresh: true` config reloads in `code-inventory mcp`.
+
 ## 0.6.0
 
 ### Minor Changes
