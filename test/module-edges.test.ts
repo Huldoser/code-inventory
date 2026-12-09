@@ -1,13 +1,16 @@
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { reachability, scan } from '../src/index.ts';
 
 function fixture(files: Record<string, string>) {
   const root = mkdtempSync(join(tmpdir(), 'inventory-edges-'));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  for (const [file, content] of Object.entries(files)) writeFileSync(join(root, file), content);
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), content);
+  }
   return root;
 }
 
@@ -43,4 +46,54 @@ it.each([false, true])('follows inline type imports according to verbatimModuleS
   expect(loadsSettings('whole.ts')).toBe(false);
   expect(loadsSettings('mixed.ts')).toBe(true);
   expect(loadsSettings('side.ts')).toBe(true);
+});
+
+it('resolves nodenext conditional exports and subpath imports with the compiler usage mode', () => {
+  const root = fixture({
+    'package.json': JSON.stringify({
+      type: 'module',
+      imports: {
+        '#esm-only': { import: './src/esm-only.ts' },
+        '#dual': { import: './src/dual-esm.ts', require: './src/dual-cjs.cts' },
+      },
+    }),
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: {
+        module: 'nodenext',
+        moduleResolution: 'nodenext',
+      },
+      include: ['src/**/*'],
+    }),
+    'src/esm-only.ts': 'export function onlyEsm() { return 1; }\n',
+    'src/dual-esm.ts': 'export function dualValue() { return "esm"; }\n',
+    'src/dual-cjs.cts': 'export function dualValue() { return "cjs"; }\n',
+    'src/app.ts': [
+      "import { onlyEsm } from '#esm-only';",
+      "import { dualValue } from '#dual';",
+      'onlyEsm();',
+      'dualValue();',
+    ].join('\n'),
+    'src/legacy.cts': [
+      "import dual = require('#dual');",
+      'dual.dualValue();',
+      "export async function loadEsm() { return import('#esm-only'); }",
+    ].join('\n'),
+  });
+
+  const inventory = scan(root);
+  expect(inventory.diagnostics).toEqual([]);
+  expect(inventory.completeness).toBe('complete');
+
+  const edgeFor = (file: string, specifier: string) =>
+    inventory.modules.find((edge) => edge.location.file === file && edge.specifier === specifier);
+
+  expect(edgeFor('src/app.ts', '#esm-only')?.resolvedFile).toBe('src/esm-only.ts');
+  expect(edgeFor('src/app.ts', '#dual')?.resolvedFile).toBe('src/dual-esm.ts');
+  expect(edgeFor('src/legacy.cts', '#dual')?.resolvedFile).toBe('src/dual-cjs.cts');
+  expect(edgeFor('src/legacy.cts', '#esm-only')?.resolvedFile).toBe('src/esm-only.ts');
+
+  const appReach = reachability(inventory, ['src/app.ts']);
+  expect(appReach.reached.some((node) => node.id === 'module:src/esm-only.ts')).toBe(true);
+  expect(appReach.reached.some((node) => node.id === 'module:src/dual-esm.ts')).toBe(true);
+  expect(appReach.reached.some((node) => node.id === 'module:src/dual-cjs.cts')).toBe(false);
 });
