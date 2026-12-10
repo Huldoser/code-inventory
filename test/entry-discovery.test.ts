@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
-import { scan, workspaceEntries } from '../src/index.ts';
+import { packageEntries, reachability, scan, workspaceEntries } from '../src/index.ts';
 import { parsePnpmWorkspacePackages } from '../src/pnpm-workspace.ts';
 
 it('reports workspace manifest origins and scopes HTTP handler invocations to each route', () => {
@@ -272,4 +272,149 @@ it('parses pnpm-workspace.yaml edge cases and rejects invalid or unsupported YAM
   expect(() => parsePnpmWorkspacePackages('packages:\n  - name: foo\n')).toThrow(/Nested mappings are not supported/);
   expect(() => parsePnpmWorkspacePackages('packages:\n  foo: bar\n')).toThrow(/Expected a packages list/);
   expect(() => parsePnpmWorkspacePackages('packages: [name: foo]\n')).toThrow(/Nested mappings are not supported/);
+});
+
+it('supports package.json module field alongside main when exports is absent, including compiled outputs', () => {
+  const root = mkdtempSync(join(tmpdir(), 'package-module-field-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const files: Record<string, string> = {
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { outDir: 'dist', rootDir: 'src', module: 'NodeNext', moduleResolution: 'NodeNext' },
+      include: ['src'],
+    }),
+    'package.json': JSON.stringify({
+      name: 'dual-legacy',
+      main: './src/cjs.ts',
+      module: './dist/esm.js',
+    }),
+    'src/cjs.ts': 'export function fromCjs() { return 1; }\n',
+    'src/esm.ts': 'export function fromEsm() { return 2; }\n',
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+
+  const inventory = scan(root);
+  expect(packageEntries(root, inventory)).toEqual(['src/cjs.ts', 'src/esm.ts']);
+
+  // Module-only manifest (no main or exports).
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'esm-only', module: './dist/esm.js' }));
+  expect(packageEntries(root, inventory)).toEqual(['src/esm.ts']);
+
+  // Exports takes precedence over both main and module.
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({
+      name: 'with-exports',
+      exports: './src/cjs.ts',
+      main: './src/missing-main.ts',
+      module: './src/missing-module.ts',
+    }),
+  );
+  expect(packageEntries(root, inventory)).toEqual(['src/cjs.ts']);
+});
+
+it('resolves referenced local #imports across runtime conditions and wildcards without promoting unused files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'package-subpath-imports-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const files: Record<string, string> = {
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { outDir: 'dist', rootDir: 'src', module: 'NodeNext', moduleResolution: 'NodeNext' },
+      include: ['src'],
+    }),
+    'package.json': JSON.stringify({
+      name: 'subpath-imports-pkg',
+      exports: { '.': './src/index.ts' },
+      imports: {
+        '#platform': {
+          types: './dist/platform.d.ts',
+          node: './src/platform-node.ts',
+          browser: './src/platform-browser.ts',
+        },
+        '#internal/*': './src/internal/*.ts',
+        '#internal/secret': null,
+        '#compiled': './dist/compiled.js',
+        '#type-only': './src/types.ts',
+        '#unused': './src/unused.ts',
+        '#external': 'external-dep',
+      },
+    }),
+    'src/index.ts': [
+      "import { initPlatform } from '#platform';",
+      "import { used } from '#internal/used';",
+      "import { compiled } from '#compiled';",
+      "import type { Shape } from '#type-only';",
+      "import ext from '#external';",
+      'export function run(s: Shape) { return [initPlatform(), used(), compiled(), s, ext]; }',
+      'run({ ok: true });',
+      '',
+    ].join('\n'),
+    'src/platform-node.ts': 'export function initPlatform() { return "node"; }\n',
+    'src/platform-browser.ts': 'export function initPlatform() { return "browser"; }\n',
+    'src/internal/used.ts': 'export function used() { return 1; }\n',
+    'src/internal/dead.ts': 'export function dead() { return 0; }\n',
+    'src/compiled.ts': 'export function compiled() { return 2; }\n',
+    'src/types.ts': 'export interface Shape { ok: boolean }\nexport function unusedTypeFileFn() {}\n',
+    'src/unused.ts': 'export function neverImported() { return 3; }\n',
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+
+  const inventory = scan(root);
+  const entries = packageEntries(root, inventory);
+  expect(entries).toEqual([
+    'src/compiled.ts',
+    'src/index.ts',
+    'src/internal/used.ts',
+    'src/platform-browser.ts',
+    'src/platform-node.ts',
+  ]);
+
+  const paths = reachability(inventory, entries);
+  expect(paths.declarations.find((d) => d.name === 'dead')?.status).toBe('no-known-path');
+  expect(paths.declarations.find((d) => d.name === 'neverImported')?.status).toBe('no-known-path');
+  expect(paths.declarations.find((d) => d.name === 'unusedTypeFileFn')?.status).toBe('no-known-path');
+});
+
+it('reports module and imports origins in workspaceEntries respecting nearest package.json boundaries', () => {
+  const root = mkdtempSync(join(tmpdir(), 'workspace-module-imports-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const files: Record<string, string> = {
+    'package.json': JSON.stringify({
+      private: true,
+      workspaces: ['packages/*'],
+      imports: { '#shared': './root-shared.ts' },
+    }),
+    'root-shared.ts': 'export function rootShared() {}\n',
+    'packages/a/package.json': JSON.stringify({
+      name: '@ws/a',
+      module: './index.ts',
+      imports: {
+        '#shared': {
+          node: './shared-node.ts',
+          default: './shared-default.ts',
+        },
+      },
+    }),
+    'packages/a/index.ts': "import { s } from '#shared';\ns();\n",
+    'packages/a/shared-node.ts': 'export function s() { return 1; }\n',
+    'packages/a/shared-default.ts': 'export function s() { return 2; }\n',
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+
+  const inventory = scan(root);
+  const origins = workspaceEntries(root, inventory).sort(
+    (a, b) => a.file.localeCompare(b.file) || a.field.localeCompare(b.field),
+  );
+  expect(origins).toEqual([
+    { file: 'packages/a/index.ts', manifest: 'packages/a/package.json', field: 'module' },
+    { file: 'packages/a/shared-default.ts', manifest: 'packages/a/package.json', field: 'imports[#shared]' },
+    { file: 'packages/a/shared-node.ts', manifest: 'packages/a/package.json', field: 'imports[#shared]' },
+  ]);
 });
