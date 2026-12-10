@@ -1,5 +1,21 @@
 # code-inventory
 
+## 0.8.0
+
+### Minor Changes
+
+- [#48](https://github.com/Huldoser/code-inventory/pull/48) [`1c3f6b9`](https://github.com/Huldoser/code-inventory/commit/1c3f6b9677fa167464609257ce8f2165543f4c9b) - Support `base..head` and `base...head` Git commit ranges (adding optional `headTree` to JSON reports) and Git rename tracking (`-M`, emitting `renamed-file` diff notes and mapping only edited declarations in renamed files) in `--changed-since` and `changeImpact()`.
+
+- [#47](https://github.com/Huldoser/code-inventory/pull/47) [`5e3de72`](https://github.com/Huldoser/code-inventory/commit/5e3de72e992b0f6999d76bbc9ddb0b5447f68f65) - Add module dependency cycle detection (`--cycles`, `moduleCycles()`, `cyclesText()`, `cyclesMarkdown()`, and the `module_cycles` MCP tool) and deterministic Mermaid (`--format mermaid`) and Graphviz DOT (`--format dot`) graph export (`moduleGraphMermaid()`, `moduleGraphDot()`, `callGraphMermaid()`, `callGraphDot()`, `reachabilityMermaid()`, and `reachabilityDot()`).
+
+- [#49](https://github.com/Huldoser/code-inventory/pull/49) [`a61574c`](https://github.com/Huldoser/code-inventory/commit/a61574cdde148e57f467f5aa1858aa47ccc20a29) - Inventory exported non-function `const` values (such as Zod schemas, config objects, React contexts, and DI tokens) as `SymbolKind` `'variable'` across `scan()`, `usages()`, `findings()`, `changeImpact()`, `diffInventories()`, `docs/report-schema.json`, and the `list_symbols` MCP tool, while keeping saved `schemaVersion` 1 snapshots valid and replayable.
+
+- [#46](https://github.com/Huldoser/code-inventory/pull/46) [`56471f2`](https://github.com/Huldoser/code-inventory/commit/56471f2d612027545fff6c3fce935eabc3bfc0b2) - Auto-discover per-workspace `tsconfig.json` (or `jsconfig.json`) files in npm and pnpm workspace monorepos when no `--project` option is passed and no root solution `tsconfig.json` `references` exist, applying each workspace package's compiler options, path aliases, and output mappings automatically.
+
+- [#45](https://github.com/Huldoser/code-inventory/pull/45) [`ab86987`](https://github.com/Huldoser/code-inventory/commit/ab869876d21114ad248decbb9725e17c2bde3190) - Support the package `module` field (alongside `main` when `exports` is absent) and referenced local `#imports` subpath imports (including conditional targets, wildcard patterns, `null` exclusions, and compiled output mapping) in `packageEntries()` and `workspaceEntries()`.
+
+- [#44](https://github.com/Huldoser/code-inventory/pull/44) [`469c73b`](https://github.com/Huldoser/code-inventory/commit/469c73b4553147941167056c69dd80e7c2968e41) - Add fast `--skip-typecheck` CLI flag (and `skipTypecheck` option in `scan()`, `code-inventory.json`, and `code-inventory mcp`) to skip TypeScript semantic type checking (`getSemanticDiagnostics()`) on large repositories while keeping declarations, references, call graphs, and reachability intact and explicitly marking the snapshot `partial` with a `typecheck-skipped` diagnostic.
+
 ## 0.7.0
 
 ### Minor Changes
