@@ -287,12 +287,15 @@
             optional <code>entrySymbols</code> and <code>entryOrigins</code>), <code>target</code>, and
             <code>path</code> (ordered nodes from entry to target, or <code>null</code> when no path is known).
           </dd>
-          <dt><code>--format summary|json|markdown|mermaid|dot</code></dt>
+          <dt><code>--format summary|json|markdown|mermaid|dot|sarif</code></dt>
           <dd>
             Choose terminal text (default), machine-readable JSON, Markdown, Mermaid flowchart (<code>flowchart LR</code
-            >), or Graphviz DOT (<code>digraph</code>) output. <code>mermaid</code> and <code>dot</code> render the
-            module dependency graph on default scans, cyclic subgraphs with <code>--cycles</code>, call graphs with
-            <code>--callers</code>/<code>--callees</code>, and reached trees with entry queries.
+            >), Graphviz DOT (<code>digraph</code>), or SARIF 2.1.0 (<code>sarif</code>) output.
+            <code>mermaid</code> and <code>dot</code> render the module dependency graph on default scans, cyclic
+            subgraphs with <code>--cycles</code>, call graphs with <code>--callers</code>/<code>--callees</code>, and
+            reached trees with entry queries. <code>sarif</code> emits SARIF 2.1.0 logs for default scans
+            (absent-reference findings and diagnostics), <code>--cycles</code>, <code>--check-boundaries</code>, and
+            <code>--deps</code> for GitHub Code Scanning and CI ingestion.
           </dd>
           <dt><code>--output new-file</code></dt>
           <dd>Write the result to a new file. An existing path produces an error.</dd>
@@ -611,7 +614,8 @@
           non-root node carries the edge kind and source location. summary, usageText, callGraphText, cyclesText,
           cyclesMarkdown, boundariesText, boundariesMarkdown, depsText, depsMarkdown, diffText, markdown,
           changeImpactMarkdown(report, inventory), diffMarkdown(diff), moduleGraphMermaid, moduleGraphDot,
-          callGraphMermaid, callGraphDot, reachabilityMermaid, and reachabilityDot render display text and diagrams.
+          callGraphMermaid, callGraphDot, reachabilityMermaid, reachabilityDot, inventorySarif, cyclesSarif,
+          boundariesSarif, and depsSarif render display text, diagrams, and SARIF 2.1.0 logs.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>
