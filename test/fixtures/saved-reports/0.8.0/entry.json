@@ -1,0 +1,213 @@
+{
+  "snapshotId": "f3558e00d66f4161787da47581e23bb960fb11643913bb5033e1e8b4f605354f",
+  "entries": [
+    "app.ts"
+  ],
+  "completeness": "complete",
+  "diagnostics": [],
+  "reached": [
+    {
+      "id": "module:app.ts",
+      "via": null
+    },
+    {
+      "id": "app.ts:130:function",
+      "via": {
+        "from": "module:app.ts",
+        "kind": "call",
+        "location": {
+          "file": "app.ts",
+          "start": 456,
+          "end": 460,
+          "line": 21,
+          "column": 1
+        }
+      }
+    },
+    {
+      "id": "module:barrel.ts",
+      "via": {
+        "from": "module:app.ts",
+        "kind": "import",
+        "location": {
+          "file": "app.ts",
+          "start": 22,
+          "end": 32,
+          "line": 1,
+          "column": 23
+        }
+      }
+    },
+    {
+      "id": "module:definitions.ts",
+      "via": {
+        "from": "module:app.ts",
+        "kind": "import",
+        "location": {
+          "file": "app.ts",
+          "start": 60,
+          "end": 75,
+          "line": 2,
+          "column": 27
+        }
+      }
+    },
+    {
+      "id": "definitions.ts:0:function",
+      "via": {
+        "from": "app.ts:130:function",
+        "kind": "call",
+        "location": {
+          "file": "app.ts",
+          "start": 156,
+          "end": 161,
+          "line": 6,
+          "column": 3
+        }
+      }
+    },
+    {
+      "id": "definitions.ts:201:method",
+      "via": {
+        "from": "app.ts:130:function",
+        "kind": "call",
+        "location": {
+          "file": "app.ts",
+          "start": 246,
+          "end": 268,
+          "line": 10,
+          "column": 3
+        }
+      }
+    },
+    {
+      "id": "definitions.ts:174:class",
+      "via": {
+        "from": "app.ts:130:function",
+        "kind": "construct",
+        "location": {
+          "file": "app.ts",
+          "start": 250,
+          "end": 259,
+          "line": 10,
+          "column": 7
+        }
+      }
+    }
+  ],
+  "declarations": [
+    {
+      "id": "app.ts:130:function",
+      "name": "main",
+      "location": {
+        "file": "app.ts",
+        "start": 130,
+        "end": 334,
+        "line": 5,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "app.ts:336:function",
+      "name": "shadow",
+      "location": {
+        "file": "app.ts",
+        "start": 336,
+        "end": 454,
+        "line": 14,
+        "column": 1
+      },
+      "status": "no-known-path"
+    },
+    {
+      "id": "app.ts:366:function",
+      "name": "clean",
+      "location": {
+        "file": "app.ts",
+        "start": 366,
+        "end": 427,
+        "line": 15,
+        "column": 3
+      },
+      "status": "no-known-path"
+    },
+    {
+      "id": "definitions.ts:0:function",
+      "name": "normalize",
+      "location": {
+        "file": "definitions.ts",
+        "start": 0,
+        "end": 75,
+        "line": 1,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "definitions.ts:131:function",
+      "name": "unused",
+      "location": {
+        "file": "definitions.ts",
+        "start": 131,
+        "end": 172,
+        "line": 9,
+        "column": 1
+      },
+      "status": "no-known-path"
+    },
+    {
+      "id": "definitions.ts:174:class",
+      "name": "Formatter",
+      "location": {
+        "file": "definitions.ts",
+        "start": 174,
+        "end": 267,
+        "line": 13,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "definitions.ts:201:method",
+      "name": "format",
+      "location": {
+        "file": "definitions.ts",
+        "start": 201,
+        "end": 265,
+        "line": 14,
+        "column": 3
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "definitions.ts:77:function",
+      "name": "publicOnly",
+      "location": {
+        "file": "definitions.ts",
+        "start": 77,
+        "end": 129,
+        "line": 5,
+        "column": 1
+      },
+      "status": "no-known-path"
+    },
+    {
+      "id": "spec.test.ts:44:function",
+      "name": "normalizationTest",
+      "location": {
+        "file": "spec.test.ts",
+        "start": 44,
+        "end": 112,
+        "line": 3,
+        "column": 1
+      },
+      "status": "no-known-path"
+    }
+  ],
+  "limitations": [
+    "Paths follow resolved direct calls, construction and source module edges. Conditional code can contribute a path.",
+    "Callbacks, external API consumers, framework dispatch, class initialization and computed imports can hide paths.",
+    "No known path is relative to the selected entries and supported edges. Runtime execution is unknown."
+  ]
+}

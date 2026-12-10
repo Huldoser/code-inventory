@@ -1,6 +1,6 @@
 # <img src="docs/assets/mark.svg" alt="" width="40" height="40"> code-inventory
 
-Find where JavaScript and TypeScript declarations are used. The CLI and library inventory functions, methods, constructors, classes, interfaces, types, enums, and exported non-function `const` values (such as schemas, config objects, React contexts, and DI tokens), resolve references through imports and aliases, distinguish direct calls from other reads, and trace paths from source entry points. Scanning reads the project without running its code.
+Find where JavaScript and TypeScript declarations are used. The CLI and library inventory functions, methods, constructors, classes, interfaces, types, enums, namespaces, and exported non-function `const` values (such as schemas, config objects, React contexts, and DI tokens), resolve references through imports and aliases, distinguish direct calls from other reads, and trace paths from source entry points. Scanning reads the project without running its code.
 
 ## Run your first scan
 

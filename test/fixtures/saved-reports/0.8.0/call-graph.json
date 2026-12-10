@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "kind": "call-graph",
+  "direction": "callers",
+  "snapshotId": "f3558e00d66f4161787da47581e23bb960fb11643913bb5033e1e8b4f605354f",
+  "completeness": "complete",
+  "diagnostics": [],
+  "target": {
+    "id": "definitions.ts:0:function",
+    "name": "normalize",
+    "kind": "function",
+    "location": {
+      "file": "definitions.ts",
+      "start": 0,
+      "end": 75,
+      "line": 1,
+      "column": 1
+    },
+    "containerId": null,
+    "scope": "production",
+    "exportedAs": [
+      "barrel.ts#clean",
+      "definitions.ts#normalize"
+    ]
+  },
+  "maxDepth": null,
+  "nodes": [
+    {
+      "id": "app.ts:130:function",
+      "depth": 1,
+      "symbol": {
+        "id": "app.ts:130:function",
+        "name": "main",
+        "kind": "function",
+        "location": {
+          "file": "app.ts",
+          "start": 130,
+          "end": 334,
+          "line": 5,
+          "column": 1
+        },
+        "containerId": null,
+        "scope": "production",
+        "exportedAs": []
+      },
+      "scope": "production",
+      "via": {
+        "peer": "definitions.ts:0:function",
+        "kind": "call",
+        "location": {
+          "file": "app.ts",
+          "start": 156,
+          "end": 161,
+          "line": 6,
+          "column": 3
+        }
+      }
+    },
+    {
+      "id": "definitions.ts:201:method",
+      "depth": 1,
+      "symbol": {
+        "id": "definitions.ts:201:method",
+        "name": "format",
+        "kind": "method",
+        "location": {
+          "file": "definitions.ts",
+          "start": 201,
+          "end": 265,
+          "line": 14,
+          "column": 3
+        },
+        "containerId": "definitions.ts:174:class",
+        "scope": "production",
+        "exportedAs": []
+      },
+      "scope": "production",
+      "via": {
+        "peer": "definitions.ts:0:function",
+        "kind": "call",
+        "location": {
+          "file": "definitions.ts",
+          "start": 244,
+          "end": 253,
+          "line": 15,
+          "column": 12
+        }
+      }
+    },
+    {
+      "id": "spec.test.ts:44:function",
+      "depth": 1,
+      "symbol": {
+        "id": "spec.test.ts:44:function",
+        "name": "normalizationTest",
+        "kind": "function",
+        "location": {
+          "file": "spec.test.ts",
+          "start": 44,
+          "end": 112,
+          "line": 3,
+          "column": 1
+        },
+        "containerId": null,
+        "scope": "test",
+        "exportedAs": [
+          "spec.test.ts#normalizationTest"
+        ]
+      },
+      "scope": "test",
+      "via": {
+        "peer": "definitions.ts:0:function",
+        "kind": "call",
+        "location": {
+          "file": "spec.test.ts",
+          "start": 90,
+          "end": 99,
+          "line": 4,
+          "column": 3
+        }
+      }
+    },
+    {
+      "id": "module:app.ts",
+      "depth": 2,
+      "symbol": null,
+      "scope": "production",
+      "via": {
+        "peer": "app.ts:130:function",
+        "kind": "call",
+        "location": {
+          "file": "app.ts",
+          "start": 456,
+          "end": 460,
+          "line": 21,
+          "column": 1
+        }
+      }
+    }
+  ],
+  "truncated": false
+}

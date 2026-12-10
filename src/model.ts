@@ -7,7 +7,8 @@ export interface Location {
   column: number;
 }
 
-export type SymbolKind = 'function' | 'method' | 'constructor' | 'class' | 'interface' | 'type' | 'enum' | 'variable';
+export type SymbolKind =
+  'function' | 'method' | 'constructor' | 'class' | 'interface' | 'type' | 'enum' | 'variable' | 'namespace';
 export type Scope = 'production' | 'test' | 'tooling';
 export type ReferenceKind = 'call' | 'construct' | 'read' | 'type' | 'import' | 'reexport' | 'jsx';
 

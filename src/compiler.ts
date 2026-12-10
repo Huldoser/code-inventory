@@ -251,6 +251,14 @@ function analyze(
     if (ts.isInterfaceDeclaration(node)) return 'interface';
     if (ts.isTypeAliasDeclaration(node)) return 'type';
     if (ts.isEnumDeclaration(node)) return 'enum';
+    if (
+      ts.isModuleDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.body &&
+      !(node.flags & ts.NodeFlags.GlobalAugmentation) &&
+      !hasModifier(node, ts.SyntaxKind.DeclareKeyword)
+    )
+      return 'namespace';
     return null;
   }
 
@@ -322,11 +330,12 @@ function analyze(
     ts.forEachChild(node, (child) => collectDeclarations(child, containerId));
   }
 
+  function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
+    return ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some((modifier) => modifier.kind === kind);
+  }
+
   function hasExportModifier(node: ts.Node): boolean {
-    return (
-      ts.canHaveModifiers(node) &&
-      !!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
-    );
+    return hasModifier(node, ts.SyntaxKind.ExportKeyword);
   }
 
   function collectExportedVariables(): void {
@@ -349,16 +358,36 @@ function analyze(
       }
     }
 
-    for (const source of sources) {
-      const ownedHere = owners.get(source.fileName) === project;
-      for (const statement of source.statements) {
+    function visitStatements(
+      source: ts.SourceFile,
+      ownedHere: boolean,
+      statements: ts.NodeArray<ts.Statement>,
+      containerId: string | null,
+      insideNamespace: boolean,
+    ): void {
+      for (const statement of statements) {
+        if (ts.isModuleDeclaration(statement) && statement.body) {
+          let current: ts.ModuleDeclaration | ts.ModuleBody = statement;
+          let nsContainer = containerId;
+          while (ts.isModuleDeclaration(current) && current.body) {
+            nsContainer = byNode.get(current)?.id ?? nsContainer;
+            current = current.body;
+          }
+          if (ts.isModuleBlock(current)) {
+            visitStatements(source, ownedHere, current.statements, nsContainer, true);
+          }
+          continue;
+        }
         if (!ts.isVariableStatement(statement)) continue;
         if (!(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
         const statementExported = hasExportModifier(statement);
         for (const declaration of statement.declarationList.declarations) {
           if (!ts.isIdentifier(declaration.name)) continue;
           const compilerSymbol = checker.getSymbolAtLocation(declaration.name);
-          if (!statementExported && (!compilerSymbol || !exportedSymbols.has(compilerSymbol))) continue;
+          const isExported = insideNamespace
+            ? statementExported
+            : statementExported || (!!compilerSymbol && exportedSymbols.has(compilerSymbol));
+          if (!isExported) continue;
           if (compilerSymbol && bySymbol.has(compilerSymbol)) continue;
           if (declaration.initializer) {
             const init = unwrap(declaration.initializer);
@@ -371,14 +400,14 @@ function analyze(
             name: declaration.name.text,
             kind: 'variable',
             location: at,
-            containerId: null,
+            containerId,
             scope: rules.scope(at.file),
             exportedAs: [],
           };
           if (ownedHere) {
             for (const existing of symbols) {
               if (
-                existing.containerId === null &&
+                existing.containerId === containerId &&
                 existing.location.file === at.file &&
                 existing.location.start >= at.start &&
                 existing.location.end <= at.end
@@ -392,6 +421,10 @@ function analyze(
           if (compilerSymbol) bySymbol.set(compilerSymbol, symbol);
         }
       }
+    }
+
+    for (const source of sources) {
+      visitStatements(source, owners.get(source.fileName) === project, source.statements, null, false);
     }
   }
 
@@ -583,7 +616,7 @@ function analyze(
 
   function visit(node: ts.Node, callerId: string | null, callTargetNode?: ts.Node): void {
     const declaration = byNode.get(node);
-    if (declaration && declaration.kind !== 'variable') callerId = declaration.id;
+    if (declaration && declaration.kind !== 'variable' && declaration.kind !== 'namespace') callerId = declaration.id;
     if (ts.isImportDeclaration(node)) {
       const clause = node.importClause;
       const bindings = clause?.namedBindings;
