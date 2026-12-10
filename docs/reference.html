@@ -113,6 +113,18 @@
             <code>--cycles</code>, <code>--changed-since</code>, or <code>--diff</code>. Library callers can use
             <code>checkBoundaries(inventory, config)</code>.
           </dd>
+          <dt><code>--deps</code></dt>
+          <dd>
+            Statically audit external package imports in the inventory against root and workspace
+            <code>package.json</code> manifests. Reports <code>unlisted</code> imports missing from manifests,
+            <code>devInProduction</code> runtime imports of <code>devDependencies</code> in production-scoped files, and
+            <code>noStaticImports</code> declarations (noting that CLI binaries, plugins, and runtime-only consumers are
+            outside static import evidence). Accounts for Node built-ins, <code>@types/*</code> pairs, package
+            self-references, and <code>tsconfig.json</code> path aliases. Supports <code>summary</code>,
+            <code>markdown</code>, and <code>json</code> (<code>schemaVersion</code> 1,
+            <code>kind: 'dependency-audit'</code>) output, and works with <code>--from</code>. Library callers can use
+            <code>dependencyAudit(directory, inventory)</code>.
+          </dd>
           <dt><code>--project config</code></dt>
           <dd>
             Select a config relative to the scan root and follow its transitive project references. Repeat to select
@@ -448,6 +460,12 @@
             Checks module import boundary rules and optional <code>noCycles</code> using inline arguments or
             <code>boundaries</code> from <code>code-inventory.json</code>.
           </dd>
+          <dt><code>dependency_audit</code></dt>
+          <dd>
+            Audits external package imports against root and workspace <code>package.json</code> manifests for unlisted
+            imports, <code>devDependencies</code> imported in production, and declared packages with no static source
+            imports found.
+          </dd>
         </dl>
         <h2 id="exit-codes">Exit codes</h2>
         <dl>
@@ -574,11 +592,11 @@
         <h2>Consuming the 0.x API</h2>
         <p>
           The package root exports scan, loadConfig, createMcpServer, usages, findings, callers, callees, moduleCycles,
-          checkBoundaries, reachability, packageEntries, entryPath, and diffInventories. scan reads a directory
-          synchronously. loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig
-          from explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
-          (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with
-          handleMessage(rawLine) and in-memory snapshot caching. The other queries operate on its inventory or
+          checkBoundaries, dependencyAudit, reachability, packageEntries, entryPath, and diffInventories. scan reads a
+          directory synchronously. loadConfig(directory, explicitPath?) reads and strictly validates a static JSON
+          ProjectConfig from explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in
+          directory (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server
+          with handleMessage(rawLine) and in-memory snapshot caching. The other queries operate on its inventory or
           reachability report, except packageEntries(directory, inventory), which also reads the matching manifest and
           build configuration. callers(inventory, selector, options?) and callees(inventory, selector, options?)
           traverse resolved call, construction, and JSX edges in reverse or forward breadth-first order with an optional
@@ -591,9 +609,9 @@
           result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest path, including
           the selected file or invocation root and target, or null for an unreached ID. Select the ID with usages. Each
           non-root node carries the edge kind and source location. summary, usageText, callGraphText, cyclesText,
-          cyclesMarkdown, boundariesText, boundariesMarkdown, diffText, markdown, changeImpactMarkdown(report,
-          inventory), diffMarkdown(diff), moduleGraphMermaid, moduleGraphDot, callGraphMermaid, callGraphDot,
-          reachabilityMermaid, and reachabilityDot render display text and diagrams.
+          cyclesMarkdown, boundariesText, boundariesMarkdown, depsText, depsMarkdown, diffText, markdown,
+          changeImpactMarkdown(report, inventory), diffMarkdown(diff), moduleGraphMermaid, moduleGraphDot,
+          callGraphMermaid, callGraphDot, reachabilityMermaid, and reachabilityDot render display text and diagrams.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>
@@ -667,6 +685,12 @@
             <code>rulesChecked</code> and <code>violations[]</code> (each with <code>rule</code>, <code>kind</code>
             <code>'forbidden-import'</code> or <code>'cycle'</code>, <code>from</code>, <code>to</code>,
             <code>location</code>, and <code>message</code>).
+          </dd>
+          <dt>Dependency audit</dt>
+          <dd>
+            Require <code>schemaVersion === 1</code> and <code>kind === 'dependency-audit'</code>. Read
+            <code>packages[]</code> for per-manifest <code>unlisted</code>, <code>devInProduction</code>, and
+            <code>noStaticImports</code> entries along with <code>limitations</code>.
           </dd>
         </dl>
         <p>

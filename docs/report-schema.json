@@ -28,6 +28,9 @@
     },
     {
       "$ref": "#/definitions/boundaryReport"
+    },
+    {
+      "$ref": "#/definitions/dependencyAuditReport"
     }
   ],
   "definitions": {
@@ -1222,6 +1225,89 @@
           "items": {
             "$ref": "#/definitions/boundaryViolation"
           }
+        }
+      }
+    },
+    "dependencyUsageSite": {
+      "type": "object",
+      "required": ["specifier", "location", "typeOnly", "scope"],
+      "properties": {
+        "specifier": { "type": "string" },
+        "location": { "$ref": "#/definitions/location" },
+        "typeOnly": { "type": "boolean" },
+        "scope": { "enum": ["production", "test", "tooling"] }
+      }
+    },
+    "packageDependencyAudit": {
+      "type": "object",
+      "required": ["manifest", "name", "unlisted", "devInProduction", "noStaticImports"],
+      "properties": {
+        "manifest": { "type": "string" },
+        "name": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }]
+        },
+        "unlisted": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "sites"],
+            "properties": {
+              "name": { "type": "string" },
+              "sites": {
+                "type": "array",
+                "items": { "$ref": "#/definitions/dependencyUsageSite" },
+                "minItems": 1
+              }
+            }
+          }
+        },
+        "devInProduction": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "sites"],
+            "properties": {
+              "name": { "type": "string" },
+              "sites": {
+                "type": "array",
+                "items": { "$ref": "#/definitions/dependencyUsageSite" },
+                "minItems": 1
+              }
+            }
+          }
+        },
+        "noStaticImports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "section"],
+            "properties": {
+              "name": { "type": "string" },
+              "section": { "enum": ["dependencies", "devDependencies", "optionalDependencies"] }
+            }
+          }
+        }
+      }
+    },
+    "dependencyAuditReport": {
+      "type": "object",
+      "required": ["schemaVersion", "kind", "snapshotId", "completeness", "diagnostics", "packages", "limitations"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "kind": { "const": "dependency-audit" },
+        "snapshotId": { "type": "string" },
+        "completeness": { "enum": ["complete", "partial"] },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/diagnostic" }
+        },
+        "packages": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/packageDependencyAudit" }
+        },
+        "limitations": {
+          "type": "array",
+          "items": { "type": "string" }
         }
       }
     }

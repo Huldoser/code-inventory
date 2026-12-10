@@ -6,6 +6,7 @@ import { changeImpact } from './change-impact.ts';
 import { scan } from './compiler.ts';
 import { loadConfig, type ProjectConfig } from './config.ts';
 import { moduleCycles } from './cycles.ts';
+import { dependencyAudit } from './deps.ts';
 import { compare } from './discovery.ts';
 import type { Finding, Inventory, Scope, SymbolKind } from './model.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
@@ -349,6 +350,18 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: 'boolean',
           description: 'Include explicit type-only edges when checking noCycles.',
         },
+        ...COMMON_SCAN_PROPERTIES,
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'dependency_audit',
+    description:
+      'Audit external package imports against root and workspace package.json manifests (unlisted imports, devDependencies imported in production, and declared packages with no static imports found).',
+    inputSchema: {
+      type: 'object',
+      properties: {
         ...COMMON_SCAN_PROPERTIES,
       },
     },
@@ -778,6 +791,12 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
           throw new Error('No boundary rules provided or configured in code-inventory.json.');
         }
         return checkBoundaries(inventory, effective);
+      }
+
+      case 'dependency_audit': {
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const { directory, inventory } = getSnapshot(directoryArg, refresh);
+        return dependencyAudit(directory, inventory);
       }
 
       default:

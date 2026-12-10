@@ -42,6 +42,7 @@ The lines that follow identify each reference by file, line, column, kind, and s
 | How do I compare two snapshots?       | `node dist/cli.js --diff before.json --from after.json --format markdown`    |
 | Are there circular module imports?    | `node dist/cli.js test/fixtures/basic --cycles`                              |
 | Do imports violate layer rules?       | `node dist/cli.js . --check-boundaries --strict`                             |
+| Are package.json dependencies clean?  | `node dist/cli.js . --deps`                                                  |
 | How do I export a Mermaid/DOT graph?  | `node dist/cli.js test/fixtures/basic --format mermaid`                      |
 | How do I scan one TypeScript project? | `node dist/cli.js . --project tsconfig.build.json`                           |
 | How do I expose tools to AI agents?   | `node dist/cli.js mcp test/fixtures/basic`                                   |
@@ -64,6 +65,8 @@ Use `--callers <name-or-id>` or `--callees <name-or-id>` to traverse transitive 
 Use `--cycles` to detect strongly connected module dependency cycles among analyzed files (skipping type-only imports/re-exports by default; supports `summary`, `markdown`, `json`, `mermaid`, and `dot` output, and works with `--from`). Pass `--format mermaid` or `--format dot` on default scans, `--cycles`, `--callers`/`--callees`, or entry reachability queries to export deterministic Mermaid flowcharts or Graphviz DOT graphs for architecture visualization.
 
 Use `--check-boundaries` to validate declarative module import rules (`boundaries.rules` with `from` and `disallow` globs and optional `allowTypeOnly`/`message`, plus `boundaries.noCycles`) configured in `code-inventory.json` or `--config <file>`. Supports `summary`, `markdown`, and `json` output (`kind: 'boundary-report'`), works with `--from`, and sets exit code 2 under `--strict` when violations exist or the scan is partial.
+
+Use `--deps` to statically audit external package imports against root and workspace `package.json` manifests (reporting unlisted/phantom imports, production runtime imports of `devDependencies`, and declared packages with no static source imports found, while accounting for Node built-ins, `@types/*` pairs, self-references, and `tsconfig.json` path aliases). Supports `summary`, `markdown`, and `json` output (`kind: 'dependency-audit'`) and works with `--from`.
 
 Use `--from <inventory-json>` to load a previously saved `schemaVersion` 1 full inventory and run queries (`--symbol`, `--callers`, `--callees`, `--cycles`, entry reachability, `--path`, `--changed-since`, `--diff`, or report formatting) without rescanning source files.
 
@@ -94,7 +97,7 @@ Start a zero-dependency [Model Context Protocol (MCP)](https://modelcontextproto
 
 The server accepts optional `--config`, `--no-config`, `--project`, `--exclude`, `--test`, `--tooling`, `--production`, and `--skip-typecheck` flags, reads files without executing project code (only `change_impact` invokes `git`), and keeps an in-memory inventory snapshot cached per `(directory, scanOptions)` across tool calls. Pass `refresh: true` to any tool after editing files (`change_impact` defaults `refresh` to `true`).
 
-Exposed read-only tools: `scan_summary`, `list_symbols`, `symbol_usages`, `list_findings`, `callers`, `callees`, `reachability`, `entry_path`, `change_impact`, `module_cycles`, and `check_boundaries`. See the [MCP server reference](docs/reference.html#mcp) for full tool arguments.
+Exposed read-only tools: `scan_summary`, `list_symbols`, `symbol_usages`, `list_findings`, `callers`, `callees`, `reachability`, `entry_path`, `change_impact`, `module_cycles`, `check_boundaries`, and `dependency_audit`. See the [MCP server reference](docs/reference.html#mcp) for full tool arguments.
 
 ## Use the library
 
