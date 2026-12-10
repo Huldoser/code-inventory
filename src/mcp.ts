@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import manifest from '../package.json' with { type: 'json' };
 import { checkBoundaries, type BoundariesConfig, type BoundaryRule } from './boundaries.ts';
@@ -5,8 +6,9 @@ import { callees, callers } from './call-graph.ts';
 import { changeImpact } from './change-impact.ts';
 import { scan } from './compiler.ts';
 import { loadConfig, type ProjectConfig } from './config.ts';
-import { moduleCycles } from './cycles.ts';
+import { moduleCycles, moduleGraphDot, moduleGraphMermaid } from './cycles.ts';
 import { dependencyAudit } from './deps.ts';
+import { diffInventories } from './diff.ts';
 import { compare } from './discovery.ts';
 import type { Finding, Inventory, Scope, SymbolKind } from './model.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
@@ -367,6 +369,52 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     },
     annotations: { readOnlyHint: true },
   },
+  {
+    name: 'module_graph',
+    description:
+      'Return the module dependency graph among analyzed files as structured JSON (nodes, edges, cycles) or Mermaid/DOT diagram text.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        format: {
+          type: 'string',
+          enum: ['json', 'mermaid', 'dot'],
+          description: 'Output representation (default "json").',
+        },
+        cyclesOnly: {
+          type: 'boolean',
+          description: 'Restrict the graph to files and edges participating in module dependency cycles.',
+        },
+        includeTypeOnly: {
+          type: 'boolean',
+          description: 'Include explicit type-only module imports and re-exports.',
+        },
+        ...COMMON_SCAN_PROPERTIES,
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'diff_inventories',
+    description:
+      'Compare a saved schemaVersion 1 inventory JSON snapshot (beforePath) against either a live scan of directory or a second saved snapshot (afterPath).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        beforePath: {
+          type: 'string',
+          description: 'Path to the baseline saved schemaVersion 1 inventory JSON file.',
+        },
+        afterPath: {
+          type: 'string',
+          description: 'Optional path to a second saved inventory JSON file (defaults to scanning directory).',
+        },
+        ...COMMON_SCAN_PROPERTIES,
+      },
+      required: ['beforePath'],
+    },
+    annotations: { readOnlyHint: true },
+  },
 ];
 
 const TOOL_NAMES = new Set(TOOL_DEFINITIONS.map((tool) => tool.name));
@@ -375,6 +423,37 @@ type JsonRpcId = string | number | null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function loadSavedInventory(filePath: string): Inventory {
+  let raw: string;
+  try {
+    raw = readFileSync(filePath, 'utf8');
+  } catch (error) {
+    throw new Error(
+      `Could not read inventory file ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(`Invalid JSON in ${filePath}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (
+    !isRecord(data) ||
+    data.schemaVersion !== 1 ||
+    !isRecord(data.analyzer) ||
+    data.analyzer.name !== 'code-inventory'
+  ) {
+    throw new Error(`${filePath} is not a schemaVersion 1 full code-inventory snapshot.`);
+  }
+  for (const key of ['files', 'symbols', 'references', 'modules', 'exports', 'diagnostics', 'limitations'] as const) {
+    if (!Array.isArray(data[key])) {
+      throw new Error(`${filePath} is not a full inventory snapshot (missing "${key}" array).`);
+    }
+  }
+  return data as unknown as Inventory;
 }
 
 function isValidId(value: unknown): value is JsonRpcId {
@@ -797,6 +876,81 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         const refresh = optionalBoolean(args, 'refresh') ?? false;
         const { directory, inventory } = getSnapshot(directoryArg, refresh);
         return dependencyAudit(directory, inventory);
+      }
+
+      case 'module_graph': {
+        const format = optionalString(args, 'format') ?? 'json';
+        if (format !== 'json' && format !== 'mermaid' && format !== 'dot') {
+          throw new Error(`Invalid argument "format": expected "json", "mermaid", or "dot".`);
+        }
+        const cyclesOnly = optionalBoolean(args, 'cyclesOnly') ?? false;
+        const includeTypeOnly = optionalBoolean(args, 'includeTypeOnly') ?? false;
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const { inventory } = getSnapshot(directoryArg, refresh);
+        if (format === 'mermaid') {
+          return {
+            snapshotId: inventory.snapshotId,
+            format,
+            graph: moduleGraphMermaid(inventory, { cyclesOnly, includeTypeOnly }),
+          };
+        }
+        if (format === 'dot') {
+          return {
+            snapshotId: inventory.snapshotId,
+            format,
+            graph: moduleGraphDot(inventory, { cyclesOnly, includeTypeOnly }),
+          };
+        }
+        const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
+        const cycleReport = moduleCycles(inventory, { includeTypeOnly });
+        const cyclicFiles = new Set<string>();
+        const cyclicPairs = new Set<string>();
+        for (const cycle of cycleReport.cycles) {
+          for (const file of cycle.files) cyclicFiles.add(file);
+          for (const edge of cycle.edges) cyclicPairs.add(`${edge.from}\0${edge.to}`);
+        }
+        const nodes = (cyclesOnly ? [...cyclicFiles] : [...analyzed]).sort(compare);
+        const edges = inventory.modules
+          .filter((dep) => {
+            if (!includeTypeOnly && dep.typeOnly) return false;
+            if (!dep.resolvedFile || !analyzed.has(dep.location.file) || !analyzed.has(dep.resolvedFile)) return false;
+            if (cyclesOnly && !cyclicPairs.has(`${dep.location.file}\0${dep.resolvedFile}`)) return false;
+            return true;
+          })
+          .map((dep) => ({
+            from: dep.location.file,
+            to: dep.resolvedFile!,
+            kind: dep.kind,
+            specifier: dep.specifier,
+            typeOnly: dep.typeOnly,
+            location: dep.location,
+          }))
+          .sort(
+            (a, b) =>
+              compare(a.from, b.from) ||
+              compare(a.to, b.to) ||
+              a.location.start - b.location.start ||
+              compare(a.kind, b.kind),
+          );
+        return {
+          snapshotId: inventory.snapshotId,
+          completeness: inventory.completeness,
+          nodes,
+          edges,
+          cycles: cycleReport.cycles,
+        };
+      }
+
+      case 'diff_inventories': {
+        const beforePathArg = requiredString(args, 'beforePath');
+        const afterPathArg = optionalString(args, 'afterPath');
+        const baseDir = directoryArg !== undefined ? resolve(defaultRoot, directoryArg) : defaultRoot;
+        const before = loadSavedInventory(resolve(baseDir, beforePathArg));
+        const after =
+          afterPathArg !== undefined
+            ? loadSavedInventory(resolve(baseDir, afterPathArg))
+            : getSnapshot(directoryArg, optionalBoolean(args, 'refresh') ?? false).inventory;
+        return diffInventories(before, after);
       }
 
       default:

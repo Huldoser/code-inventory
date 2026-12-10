@@ -153,6 +153,12 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
       const line = symbol.name + ' at ' + symbol.location.file + ':' + symbol.location.line;
       lines.push('- ' + escapeMarkdown(line));
     }
+    if (report.unreachedFiles?.length) {
+      lines.push('', '## Unreached files', '');
+      for (const file of report.unreachedFiles) {
+        lines.push('- ' + escapeMarkdown(file));
+      }
+    }
   } else {
     if (indirect.length) {
       lines.push('', 'Referenced via read from reached code:');
@@ -167,6 +173,12 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
     for (const symbol of unreferenced) {
       const line = symbol.name + ' at ' + symbol.location.file + ':' + symbol.location.line;
       lines.push('- ' + line);
+    }
+    if (report.unreachedFiles?.length) {
+      lines.push('', `Unreached files (${report.unreachedFiles.length}):`);
+      for (const file of report.unreachedFiles) {
+        lines.push('- ' + file);
+      }
     }
   }
   return [...lines, '', ...report.limitations].join('\n') + '\n';
