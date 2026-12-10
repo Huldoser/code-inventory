@@ -40,6 +40,8 @@ The lines that follow identify each reference by file, line, column, kind, and s
 | How do I save the full snapshot?      | `node dist/cli.js test/fixtures/basic --format json --output inventory.json` |
 | How do I query a saved snapshot?      | `node dist/cli.js --from inventory.json --symbol normalize`                  |
 | How do I compare two snapshots?       | `node dist/cli.js --diff before.json --from after.json --format markdown`    |
+| Are there circular module imports?    | `node dist/cli.js test/fixtures/basic --cycles`                              |
+| How do I export a Mermaid/DOT graph?  | `node dist/cli.js test/fixtures/basic --format mermaid`                      |
 | How do I scan one TypeScript project? | `node dist/cli.js . --project tsconfig.build.json`                           |
 | How do I expose tools to AI agents?   | `node dist/cli.js mcp test/fixtures/basic`                                   |
 
@@ -56,9 +58,11 @@ For convention-based entry points, use a quoted pattern such as `--entry-glob 's
 
 To review what an external caller can reach by invoking a handler, use `--entry-symbol GET`. If several declarations share that name, the CLI lists their snapshot IDs. File entries trace module initialization. Entry-point reachability follows resolved direct calls, construction, JSX elements, and literal module edges. Unreached declarations read from reached code (such as callbacks or handler registrations) are highlighted separately in summary, Markdown, and JSON (`indirectlyReferenced`); add `--include-reads` to traverse resolved `read` edges as well. Combining file and symbol entry options includes both starting points. Add `--path <name-or-id>` with any entry option to print or emit (`--format json`) one shortest path from the selected entries to a single target declaration.
 
-Use `--callers <name-or-id>` or `--callees <name-or-id>` to traverse transitive resolved calls, constructions, and JSX elements to or from a single declaration (summary or JSON output). Add `--depth <n>` to limit traversal depth; the JSON report sets `truncated: true` when deeper callers or callees were cut off.
+Use `--callers <name-or-id>` or `--callees <name-or-id>` to traverse transitive resolved calls, constructions, and JSX elements to or from a single declaration (summary, JSON, Mermaid, or DOT output). Add `--depth <n>` to limit traversal depth; the JSON report sets `truncated: true` when deeper callers or callees were cut off.
 
-Use `--from <inventory-json>` to load a previously saved `schemaVersion` 1 full inventory and run queries (`--symbol`, `--callers`, `--callees`, entry reachability, `--path`, `--changed-since`, `--diff`, or report formatting) without rescanning source files.
+Use `--cycles` to detect strongly connected module dependency cycles among analyzed files (skipping type-only imports/re-exports by default; supports `summary`, `markdown`, `json`, `mermaid`, and `dot` output, and works with `--from`). Pass `--format mermaid` or `--format dot` on default scans, `--cycles`, `--callers`/`--callees`, or entry reachability queries to export deterministic Mermaid flowcharts or Graphviz DOT graphs for architecture visualization.
+
+Use `--from <inventory-json>` to load a previously saved `schemaVersion` 1 full inventory and run queries (`--symbol`, `--callers`, `--callees`, `--cycles`, entry reachability, `--path`, `--changed-since`, `--diff`, or report formatting) without rescanning source files.
 
 Use `--diff <before-inventory-json>` to compare a saved `schemaVersion` 1 inventory against either a live scan of `[directory]` or a second saved snapshot passed with `--from <after-inventory-json>`. Declarations are matched by file, container chain, kind, and normalized name so line shifts do not churn unchanged symbols. Supports `summary`, `markdown`, and `json` output; with `--strict`, exit code 2 reflects `after.completeness === 'partial'`.
 
@@ -87,7 +91,7 @@ Start a zero-dependency [Model Context Protocol (MCP)](https://modelcontextproto
 
 The server accepts optional `--config`, `--no-config`, `--project`, `--exclude`, `--test`, `--tooling`, `--production`, and `--skip-typecheck` flags, reads files without executing project code (only `change_impact` invokes `git`), and keeps an in-memory inventory snapshot cached per `(directory, scanOptions)` across tool calls. Pass `refresh: true` to any tool after editing files (`change_impact` defaults `refresh` to `true`).
 
-Exposed read-only tools: `scan_summary`, `list_symbols`, `symbol_usages`, `list_findings`, `callers`, `callees`, `reachability`, `entry_path`, and `change_impact`. See the [MCP server reference](docs/reference.html#mcp) for full tool arguments.
+Exposed read-only tools: `scan_summary`, `list_symbols`, `symbol_usages`, `list_findings`, `callers`, `callees`, `reachability`, `entry_path`, `change_impact`, and `module_cycles`. See the [MCP server reference](docs/reference.html#mcp) for full tool arguments.
 
 ## Use the library
 

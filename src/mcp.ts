@@ -4,6 +4,7 @@ import { callees, callers } from './call-graph.ts';
 import { changeImpact } from './change-impact.ts';
 import { scan } from './compiler.ts';
 import { loadConfig, type ProjectConfig } from './config.ts';
+import { moduleCycles } from './cycles.ts';
 import { compare } from './discovery.ts';
 import type { Finding, Inventory, Scope, SymbolKind } from './model.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
@@ -288,6 +289,22 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
       },
       required: ['base'],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'module_cycles',
+    description:
+      'Detect strongly connected module dependency cycles among analyzed files (excluding type-only edges by default).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeTypeOnly: {
+          type: 'boolean',
+          description: 'Include explicit type-only module imports and re-exports when detecting cycles.',
+        },
+        ...COMMON_SCAN_PROPERTIES,
+      },
     },
     annotations: { readOnlyHint: true },
   },
@@ -657,6 +674,13 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         const refresh = optionalBoolean(args, 'refresh') ?? true;
         const { directory, inventory } = getSnapshot(directoryArg, refresh);
         return changeImpact(directory, base, inventory);
+      }
+
+      case 'module_cycles': {
+        const includeTypeOnly = optionalBoolean(args, 'includeTypeOnly') ?? false;
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const { inventory } = getSnapshot(directoryArg, refresh);
+        return moduleCycles(inventory, { includeTypeOnly });
       }
 
       default:

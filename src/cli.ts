@@ -5,6 +5,17 @@ import { callees, callers } from './call-graph.ts';
 import { changeImpact, changeImpactMarkdown, changeImpactText } from './change-impact.ts';
 import { scan } from './compiler.ts';
 import { loadConfig } from './config.ts';
+import {
+  callGraphDot,
+  callGraphMermaid,
+  cyclesMarkdown,
+  cyclesText,
+  moduleCycles,
+  moduleGraphDot,
+  moduleGraphMermaid,
+  reachabilityDot,
+  reachabilityMermaid,
+} from './cycles.ts';
 import { diffInventories, diffMarkdown, diffText } from './diff.ts';
 import type { Inventory } from './model.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
@@ -135,6 +146,7 @@ async function main(): Promise<void> {
       'no-config': { type: 'boolean' },
       from: { type: 'string' },
       diff: { type: 'string' },
+      cycles: { type: 'boolean' },
       'workspace-entries': { type: 'boolean' },
       'next-routes': { type: 'boolean' },
       'next-app': { type: 'boolean' },
@@ -164,13 +176,14 @@ async function main(): Promise<void> {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
+      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
         '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]\n',
     );
     return;
   }
   if (positionals.length > 1) throw new Error('Provide at most one directory.');
-  if (!['summary', 'json', 'markdown'].includes(values.format)) throw new Error(`Unknown format: ${values.format}`);
+  if (!['summary', 'json', 'markdown', 'mermaid', 'dot'].includes(values.format))
+    throw new Error(`Unknown format: ${values.format}`);
   if (values.config !== undefined && values['no-config']) {
     throw new Error('--config cannot be combined with --no-config.');
   }
@@ -212,10 +225,30 @@ async function main(): Promise<void> {
   const cliEntryQuery = cliEntrySelecting || Boolean(values['entry-exports']);
   const base = values['changed-since'];
   const callGraphQuery = values.callers !== undefined || values.callees !== undefined;
+  const cyclesQuery = Boolean(values.cycles);
   const standaloneNonEntryQuery =
-    values.diff !== undefined || base !== undefined || callGraphQuery || values.symbol !== undefined;
+    values.diff !== undefined || cyclesQuery || base !== undefined || callGraphQuery || values.symbol !== undefined;
+  const graphFormat = values.format === 'mermaid' || values.format === 'dot';
   if (
     values.diff !== undefined &&
+    (cliEntryQuery ||
+      values['include-reads'] ||
+      values.symbol !== undefined ||
+      values.path !== undefined ||
+      callGraphQuery ||
+      values.depth !== undefined ||
+      base !== undefined ||
+      cyclesQuery)
+  ) {
+    throw new Error(
+      '--diff cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, --cycles, or --changed-since.',
+    );
+  }
+  if (values.diff !== undefined && graphFormat) {
+    throw new Error('--diff supports summary, markdown, and json formats.');
+  }
+  if (
+    cyclesQuery &&
     (cliEntryQuery ||
       values['include-reads'] ||
       values.symbol !== undefined ||
@@ -225,7 +258,7 @@ async function main(): Promise<void> {
       base !== undefined)
   ) {
     throw new Error(
-      '--diff cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, or --changed-since.',
+      '--cycles cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, or --changed-since.',
     );
   }
   if (values.path !== undefined && values.symbol !== undefined) {
@@ -235,7 +268,7 @@ async function main(): Promise<void> {
   if (values.symbol !== undefined && values['include-reads']) {
     throw new Error('--include-reads cannot be combined with --symbol.');
   }
-  if (values.symbol !== undefined && values.format === 'markdown') {
+  if (values.symbol !== undefined && (values.format === 'markdown' || graphFormat)) {
     throw new Error('--symbol supports summary and json formats.');
   }
   if (values.callers !== undefined && values.callees !== undefined) {
@@ -267,7 +300,7 @@ async function main(): Promise<void> {
     );
   }
   if (callGraphQuery && values.format === 'markdown') {
-    throw new Error('--callers and --callees support summary and json formats.');
+    throw new Error('--callers and --callees support summary, json, mermaid, and dot formats.');
   }
   if (
     base !== undefined &&
@@ -275,7 +308,10 @@ async function main(): Promise<void> {
   ) {
     throw new Error('--changed-since cannot be combined with entry options, --include-reads, --symbol, or --path.');
   }
-  if (values.path !== undefined && values.format === 'markdown') {
+  if (base !== undefined && graphFormat) {
+    throw new Error('--changed-since supports summary, markdown, and json formats.');
+  }
+  if (values.path !== undefined && (values.format === 'markdown' || graphFormat)) {
     throw new Error('--path supports summary and json formats.');
   }
   const effectiveEntries = standaloneNonEntryQuery
@@ -350,6 +386,18 @@ async function main(): Promise<void> {
         : values.format === 'markdown'
           ? diffMarkdown(report)
           : diffText(report);
+  } else if (cyclesQuery) {
+    const report = moduleCycles(inventory);
+    output =
+      values.format === 'json'
+        ? JSON.stringify(report, null, 2) + '\n'
+        : values.format === 'markdown'
+          ? cyclesMarkdown(report)
+          : values.format === 'mermaid'
+            ? moduleGraphMermaid(inventory, { cyclesOnly: true })
+            : values.format === 'dot'
+              ? moduleGraphDot(inventory, { cyclesOnly: true })
+              : cyclesText(report);
   } else if (base !== undefined) {
     const report = changeImpact(directory, base, inventory);
     output =
@@ -364,7 +412,14 @@ async function main(): Promise<void> {
       values.callers !== undefined
         ? callers(inventory, values.callers, options)
         : callees(inventory, values.callees!, options);
-    output = values.format === 'json' ? JSON.stringify(report, null, 2) + '\n' : callGraphText(report, inventory);
+    output =
+      values.format === 'json'
+        ? JSON.stringify(report, null, 2) + '\n'
+        : values.format === 'mermaid'
+          ? callGraphMermaid(report, inventory)
+          : values.format === 'dot'
+            ? callGraphDot(report, inventory)
+            : callGraphText(report, inventory);
   } else {
     const origins = useWorkspaceEntries ? workspaceEntries(directory, inventory) : [];
     const routes = useNextRoutes ? nextRouteEntries(inventory) : { files: [], symbols: [] };
@@ -425,13 +480,21 @@ async function main(): Promise<void> {
               2,
             ) + '\n'
           : paths
-            ? reachabilityText(paths, values.format === 'markdown')
+            ? values.format === 'mermaid'
+              ? reachabilityMermaid(paths, inventory)
+              : values.format === 'dot'
+                ? reachabilityDot(paths, inventory)
+                : reachabilityText(paths, values.format === 'markdown')
             : selected
               ? usageText(selected) +
                 `Analysis: ${inventory.completeness}; ${inventory.diagnostics.length} diagnostics\n`
-              : values.format === 'markdown'
-                ? markdown(inventory)
-                : summary(inventory);
+              : values.format === 'mermaid'
+                ? moduleGraphMermaid(inventory)
+                : values.format === 'dot'
+                  ? moduleGraphDot(inventory)
+                  : values.format === 'markdown'
+                    ? markdown(inventory)
+                    : summary(inventory);
     }
   }
   if (values.output) writeFileSync(values.output, output, { flag: 'wx' });

@@ -69,14 +69,14 @@
           <dt><code>--from inventory-json</code></dt>
           <dd>
             Load a previously saved <code>schemaVersion</code> 1 full inventory JSON file and run queries
-            (<code>--symbol</code>, <code>--callers</code>, <code>--callees</code>, entry reachability,
-            <code>--path</code>, <code>--changed-since</code>, <code>--diff</code>, summary, Markdown, JSON, and
-            <code>--strict</code>) without rescanning source files. Cannot be combined with scan-time options
-            (<code>--project</code>, <code>--exclude</code>, <code>--test</code>, <code>--tooling</code>,
-            <code>--production</code>, <code>--skip-typecheck</code>) or scan-only keys in <code>--config</code>. Does
-            not auto-discover <code>code-inventory.json</code> so snapshot queries stay self-contained. When used
-            without <code>--package-entries</code>, <code>--workspace-entries</code>, or <code>--changed-since</code>,
-            the workspace directory is not read.
+            (<code>--symbol</code>, <code>--callers</code>, <code>--callees</code>, <code>--cycles</code>, entry
+            reachability, <code>--path</code>, <code>--changed-since</code>, <code>--diff</code>, summary, Markdown,
+            Mermaid, DOT, JSON, and <code>--strict</code>) without rescanning source files. Cannot be combined with
+            scan-time options (<code>--project</code>, <code>--exclude</code>, <code>--test</code>,
+            <code>--tooling</code>, <code>--production</code>, <code>--skip-typecheck</code>) or scan-only keys in
+            <code>--config</code>. Does not auto-discover <code>code-inventory.json</code> so snapshot queries stay
+            self-contained. When used without <code>--package-entries</code>, <code>--workspace-entries</code>, or
+            <code>--changed-since</code>, the workspace directory is not read.
           </dd>
           <dt><code>--diff before-inventory-json</code></dt>
           <dd>
@@ -89,6 +89,17 @@
             <code>--output</code> and <code>--strict</code> (exit code 2 when <code>after.completeness</code> is
             <code>partial</code>). Cannot be combined with entry options, <code>--symbol</code>, <code>--path</code>,
             <code>--callers</code>, <code>--callees</code>, <code>--depth</code>, or <code>--changed-since</code>.
+          </dd>
+          <dt><code>--cycles</code></dt>
+          <dd>
+            Detect strongly connected module dependency cycles among analyzed source files (excluding explicit
+            <code>typeOnly</code> edges by default). Supports <code>summary</code>, <code>markdown</code>,
+            <code>json</code> (<code>schemaVersion</code> 1, <code>kind: 'module-cycles'</code>),
+            <code>mermaid</code> (cyclic subgraph), and <code>dot</code> output, and works with <code>--from</code>.
+            Cannot be combined with entry options, <code>--include-reads</code>, <code>--symbol</code>,
+            <code>--path</code>, <code>--callers</code>, <code>--callees</code>, <code>--depth</code>,
+            <code>--changed-since</code>, or <code>--diff</code>. Library callers can use
+            <code>moduleCycles(inventory, { includeTypeOnly? })</code>.
           </dd>
           <dt><code>--project config</code></dt>
           <dd>
@@ -120,8 +131,8 @@
             call sites appear as terminal <code>module:&lt;file&gt;</code> caller nodes with <code>symbol: null</code>.
             Non-invocation references (<code>read</code>, <code>type</code>, <code>import</code>, <code>reexport</code>)
             are not traversed. Mutually exclusive with each other and cannot be combined with entry options,
-            <code>--symbol</code>, <code>--path</code>, or <code>--changed-since</code>. Supports summary and JSON
-            output.
+            <code>--symbol</code>, <code>--path</code>, <code>--cycles</code>, or <code>--changed-since</code>. Supports
+            summary, JSON, Mermaid, and DOT output.
           </dd>
           <dt><code>--depth n</code></dt>
           <dd>
@@ -243,8 +254,13 @@
             optional <code>entrySymbols</code> and <code>entryOrigins</code>), <code>target</code>, and
             <code>path</code> (ordered nodes from entry to target, or <code>null</code> when no path is known).
           </dd>
-          <dt><code>--format summary|json|markdown</code></dt>
-          <dd>Choose terminal text (default), machine-readable JSON, or a Markdown report.</dd>
+          <dt><code>--format summary|json|markdown|mermaid|dot</code></dt>
+          <dd>
+            Choose terminal text (default), machine-readable JSON, Markdown, Mermaid flowchart (<code>flowchart LR</code
+            >), or Graphviz DOT (<code>digraph</code>) output. <code>mermaid</code> and <code>dot</code> render the
+            module dependency graph on default scans, cyclic subgraphs with <code>--cycles</code>, call graphs with
+            <code>--callers</code>/<code>--callees</code>, and reached trees with entry queries.
+          </dd>
           <dt><code>--output new-file</code></dt>
           <dd>Write the result to a new file. An existing path produces an error.</dd>
           <dt><code>--strict</code></dt>
@@ -388,6 +404,11 @@
             Requires Git revision <code>base</code> (for example <code>HEAD</code> or <code>main</code>). Compares the
             revision against the tracked working tree and defaults <code>refresh</code> to <code>true</code>.
           </dd>
+          <dt><code>module_cycles</code></dt>
+          <dd>
+            Detects strongly connected module dependency cycles among analyzed files, with optional
+            <code>includeTypeOnly</code> (boolean, default <code>false</code>).
+          </dd>
         </dl>
         <h2 id="exit-codes">Exit codes</h2>
         <dl>
@@ -506,15 +527,15 @@
         </p>
         <h2>Consuming the 0.x API</h2>
         <p>
-          The package root exports scan, loadConfig, createMcpServer, usages, findings, callers, callees, reachability,
-          packageEntries, entryPath, and diffInventories. scan reads a directory synchronously. loadConfig(directory,
-          explicitPath?) reads and strictly validates a static JSON ProjectConfig from explicitPath (resolved relative
-          to process.cwd()) or auto-discovers code-inventory.json in directory (returning null when absent).
-          createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with handleMessage(rawLine) and
-          in-memory snapshot caching. The other queries operate on its inventory or reachability report, except
-          packageEntries(directory, inventory), which also reads the matching manifest and build configuration.
-          callers(inventory, selector, options?) and callees(inventory, selector, options?) traverse resolved call,
-          construction, and JSX edges in reverse or forward breadth-first order with an optional
+          The package root exports scan, loadConfig, createMcpServer, usages, findings, callers, callees, moduleCycles,
+          reachability, packageEntries, entryPath, and diffInventories. scan reads a directory synchronously.
+          loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig from
+          explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
+          (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with
+          handleMessage(rawLine) and in-memory snapshot caching. The other queries operate on its inventory or
+          reachability report, except packageEntries(directory, inventory), which also reads the matching manifest and
+          build configuration. callers(inventory, selector, options?) and callees(inventory, selector, options?)
+          traverse resolved call, construction, and JSX edges in reverse or forward breadth-first order with an optional
           <code>{ maxDepth }</code> limit. workspaceEntries(directory, inventory) reads <code>package.json</code>
           <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and returns manifest origins.
           nextRouteEntries(inventory) returns route files and handler IDs. nextAppEntries(inventory) returns Next.js App
@@ -523,8 +544,10 @@
           diffInventories(before, after) compares two snapshots structurally without rescanning. Pass the packageEntries
           result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest path, including
           the selected file or invocation root and target, or null for an unreached ID. Select the ID with usages. Each
-          non-root node carries the edge kind and source location. summary, usageText, callGraphText, diffText,
-          markdown, changeImpactMarkdown(report, inventory), and diffMarkdown(diff) render display text.
+          non-root node carries the edge kind and source location. summary, usageText, callGraphText, cyclesText,
+          cyclesMarkdown, diffText, markdown, changeImpactMarkdown(report, inventory), diffMarkdown(diff),
+          moduleGraphMermaid, moduleGraphDot, callGraphMermaid, callGraphDot, reachabilityMermaid, and reachabilityDot
+          render display text and diagrams.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>
@@ -581,6 +604,13 @@
             <code>before</code> and <code>after</code> for snapshot IDs, completeness, and diagnostic counts, and
             inspect <code>files</code>, <code>symbols</code>, <code>exports</code>, <code>findings</code>, and
             <code>diagnostics</code> for deterministic structural deltas.
+          </dd>
+          <dt>Module cycles</dt>
+          <dd>
+            Require <code>schemaVersion === 1</code> and <code>kind === 'module-cycles'</code>. Read
+            <code>cycles[]</code> for strongly connected components, each with sorted <code>files</code>, one shortest
+            closed <code>path</code>, and internal <code>edges</code> (<code>from</code>, <code>to</code>,
+            <code>kind</code>, <code>specifier</code>, and <code>location</code>).
           </dd>
         </dl>
         <p>

@@ -22,6 +22,18 @@ export { callers, callees } from './call-graph.ts';
 export type { CallGraph, CallGraphNode, CallGraphOptions } from './call-graph.ts';
 export { diffInventories, diffText, diffMarkdown } from './diff.ts';
 export type { InventoryDiff, DiffFinding, DiagnosticDelta } from './diff.ts';
+export {
+  moduleCycles,
+  cyclesText,
+  cyclesMarkdown,
+  moduleGraphMermaid,
+  moduleGraphDot,
+  callGraphMermaid,
+  callGraphDot,
+  reachabilityMermaid,
+  reachabilityDot,
+} from './cycles.ts';
+export type { ModuleCyclesReport, ModuleCycle, ModuleCycleEdge, ModuleGraphOptions } from './cycles.ts';
 export { loadConfig } from './config.ts';
 export type { ProjectConfig } from './config.ts';
 export { createMcpServer } from './mcp.ts';
