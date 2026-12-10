@@ -274,13 +274,13 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'change_impact',
     description:
-      'Compare a Git revision against the tracked working tree to list touched declarations, references, and candidate test paths.',
+      'Compare a Git revision against the tracked working tree, or a base..head / base...head commit range, to list touched declarations, references, diff notes (including renames), and candidate test paths.',
     inputSchema: {
       type: 'object',
       properties: {
         base: {
           type: 'string',
-          description: 'Git revision to compare against the tracked working tree (e.g. HEAD or main).',
+          description: 'Git revision (e.g. HEAD or main) or commit range (e.g. main..HEAD or main...HEAD) to diff.',
         },
         directory: COMMON_SCAN_PROPERTIES.directory!,
         refresh: {

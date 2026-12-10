@@ -392,3 +392,114 @@ it('escapes Markdown and HTML characters in changeImpactMarkdown()', () => {
   expect(md).toContain('- TS9999: Global &lt;msg&gt; &#124; &#96;x&#96; &amp; y');
   expect(md).not.toMatch(/[<>|`]/);
 });
+
+it('supports base..head and base...head commit ranges without relying on working-tree edits', () => {
+  const { directory, git, run } = repository();
+  const commit = (message: string) =>
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', message);
+  const validate = new Ajv({ strictTypes: false }).compile(
+    JSON.parse(readFileSync(new URL('../docs/report-schema.json', import.meta.url), 'utf8')),
+  );
+
+  git('add', '--', 'package');
+  commit('base');
+  const baseCommit = git('rev-parse', 'HEAD');
+  git('checkout', '--quiet', '-b', 'feature');
+
+  // Edit normalize on feature branch and commit.
+  const definitions = join(directory, 'definitions.ts');
+  writeFileSync(definitions, readFileSync(definitions, 'utf8').replace('value.trim()', 'value.trimStart()'));
+  git('add', '--', 'package');
+  commit('feature edit');
+  const featureCommit = git('rev-parse', 'HEAD');
+
+  // Save snapshot at featureCommit, then add an unrelated dirty edit to working tree.
+  const featureInventory = scan(directory);
+  const snapPath = join(directory, 'feature.json');
+  writeFileSync(snapPath, JSON.stringify(featureInventory));
+  writeFileSync(definitions, readFileSync(definitions, 'utf8').replace('return 1;', 'return 999;'));
+
+  // Two-dot range base..feature ignores dirty working tree edit to publicOnly!
+  const rangeRes = run(`${baseCommit}..${featureCommit}`, '--from', snapPath, '--format', 'json');
+  expect(rangeRes.status).toBe(0);
+  expect(rangeRes.stderr).toBe('');
+  const rangeReport = JSON.parse(rangeRes.stdout);
+  expect(validate(rangeReport), JSON.stringify(validate.errors)).toBe(true);
+  expect(rangeReport.base).toBe(`${baseCommit}..${featureCommit}`);
+  expect(rangeReport.headTree).toMatch(/^[0-9a-f]{40}$/);
+  expect(rangeReport.changes.map((c: { symbol: { name: string } }) => c.symbol.name)).toEqual(['normalize']);
+
+  // Diverge main with an unrelated edit and verify three-dot merge-base range main...feature.
+  git('checkout', '--quiet', '--force', baseCommit);
+  git('checkout', '--quiet', '-b', 'main-branch');
+  writeFileSync(definitions, readFileSync(definitions, 'utf8').replace('return 2;', 'return 22;'));
+  git('add', '--', 'package');
+  commit('main edit');
+  const mainCommit = git('rev-parse', 'HEAD');
+
+  const threeDot = changeImpact(directory, `${mainCommit}...${featureCommit}`, featureInventory);
+  expect(validate(threeDot), JSON.stringify(validate.errors)).toBe(true);
+  expect(threeDot.headTree).toMatch(/^[0-9a-f]{40}$/);
+  expect(threeDot.changes.map((c) => c.symbol.name)).toEqual(['normalize']);
+
+  // Invalid ranges reject cleanly.
+  expect(() => changeImpact(directory, 'a..b..c', featureInventory)).toThrow(/Invalid Git revision range/);
+  expect(() => changeImpact(directory, '-bad..HEAD', featureInventory)).toThrow(/Invalid Git revision/);
+});
+
+it('tracks pure and edited file renames in diff notes without falsely flagging untouched declarations', () => {
+  const { directory, git, run } = repository();
+  const commit = (message: string) =>
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', message);
+  const validate = new Ajv({ strictTypes: false }).compile(
+    JSON.parse(readFileSync(new URL('../docs/report-schema.json', import.meta.url), 'utf8')),
+  );
+
+  writeFileSync(
+    join(directory, 'pure.ts'),
+    'export function unchangedOne() { return 1; }\nexport function unchangedTwo() { return 2; }\n',
+  );
+  writeFileSync(
+    join(directory, 'edited.ts'),
+    [
+      'export function alpha() { return "a1"; }',
+      'export function beta() { return "b1"; }',
+      'export function gamma() { return "c1"; }',
+      'export function delta() { return "d1"; }',
+      'export function epsilon() { return "e1"; }',
+      '',
+    ].join('\n'),
+  );
+  git('add', '--', 'package');
+  commit('initial');
+
+  // 1. Pure rename (R100): pure.ts -> pure-renamed.ts.
+  git('mv', 'package/pure.ts', 'package/pure-renamed.ts');
+
+  // 2. Rename with edit (R08x): edited.ts -> edited-renamed.ts, modifying only beta().
+  git('mv', 'package/edited.ts', 'package/edited-renamed.ts');
+  writeFileSync(
+    join(directory, 'edited-renamed.ts'),
+    readFileSync(join(directory, 'edited-renamed.ts'), 'utf8').replace('"b1"', '"b2"'),
+  );
+  git('add', '--', 'package');
+
+  const jsonRes = run('HEAD', '--format', 'json');
+  expect(jsonRes.status).toBe(0);
+  expect(jsonRes.stderr).toBe('');
+  const report = JSON.parse(jsonRes.stdout);
+  expect(validate(report), JSON.stringify(validate.errors)).toBe(true);
+  expect(report.notes).toContainEqual({ kind: 'renamed-file', from: 'pure.ts', file: 'pure-renamed.ts' });
+  expect(report.notes).toContainEqual({ kind: 'renamed-file', from: 'edited.ts', file: 'edited-renamed.ts' });
+  expect(report.notes.some((n: { kind: string }) => n.kind === 'deleted-file' || n.kind === 'no-hunks')).toBe(false);
+  expect(report.changes.map((c: { symbol: { name: string } }) => c.symbol.name)).toEqual(['beta']);
+
+  const textRes = run('HEAD');
+  expect(textRes.status).toBe(0);
+  expect(textRes.stdout).toContain('Renamed file: pure.ts → pure-renamed.ts');
+  expect(textRes.stdout).toContain('Renamed file: edited.ts → edited-renamed.ts');
+
+  const mdRes = run('HEAD', '--format', 'markdown');
+  expect(mdRes.status).toBe(0);
+  expect(mdRes.stdout).toContain('- Renamed file: pure.ts → pure-renamed.ts');
+});

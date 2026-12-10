@@ -18,6 +18,7 @@ function git(directory: string, ...args: string[]): string {
 type DiffNote =
   | { kind: 'removed-lines' | 'outside-declaration'; file: string; first: number; last: number }
   | { kind: 'deleted-file' | 'no-hunks'; file: string }
+  | { kind: 'renamed-file'; from: string; file: string }
   | { kind: 'outside-scan'; file: string; reason: string };
 
 function noteText(note: DiffNote): string {
@@ -26,6 +27,8 @@ function noteText(note: DiffNote): string {
       return 'Deleted file: ' + note.file;
     case 'no-hunks':
       return 'No text hunks: ' + note.file;
+    case 'renamed-file':
+      return 'Renamed file: ' + note.from + ' → ' + note.file;
     case 'outside-scan':
       return 'Outside scan: ' + note.file + ' (' + note.reason + ')';
     case 'removed-lines':
@@ -155,19 +158,94 @@ function testPaths(target: string, byTarget: Map<string, Reference[]>) {
   return Array.from(tests, ([file, path]) => ({ file, path }));
 }
 
-/** Compare a tree to the tracked working tree, resolving references only in the current inventory. */
+function resolveDiffTrees(directory: string, revision: string): { baseTree: string; headTree?: string } {
+  const resolveTree = (rev: string): string => {
+    if (!rev || rev.startsWith('-')) throw new Error(`Invalid Git revision for --changed-since: ${revision}`);
+    return git(directory, 'rev-parse', '--verify', '--end-of-options', rev + '^{tree}').trim();
+  };
+  if (revision.includes('...')) {
+    const parts = revision.split('...');
+    if (parts.length !== 2) throw new Error(`Invalid Git revision range for --changed-since: ${revision}`);
+    const left = parts[0] || 'HEAD';
+    const right = parts[1] || 'HEAD';
+    if (left.startsWith('-') || right.startsWith('-')) {
+      throw new Error(`Invalid Git revision range for --changed-since: ${revision}`);
+    }
+    const headTree = resolveTree(right);
+    const mergeBase = git(directory, 'merge-base', left, right).trim();
+    const baseTree = resolveTree(mergeBase);
+    return { baseTree, headTree };
+  }
+  if (revision.includes('..')) {
+    const parts = revision.split('..');
+    if (parts.length !== 2) throw new Error(`Invalid Git revision range for --changed-since: ${revision}`);
+    const left = parts[0] || 'HEAD';
+    const right = parts[1] || 'HEAD';
+    return { baseTree: resolveTree(left), headTree: resolveTree(right) };
+  }
+  return { baseTree: resolveTree(revision) };
+}
+
+/**
+ * Compare a Git revision against the tracked working tree, or compare a `base..head` / `base...head` commit range,
+ * resolving references in the provided inventory.
+ */
 export function changeImpact(directory: string, base: string, inventory: Inventory) {
   if (!base) throw new Error('Provide a Git revision for --changed-since.');
-  const tree = git(directory, 'rev-parse', '--verify', '--end-of-options', base + '^{tree}').trim();
-  const diff = ['diff', '--relative', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color'];
-  const fields = git(directory, ...diff, '--name-status', '-z', tree, '--', '.').split('\0');
+  const { baseTree, headTree } = resolveDiffTrees(directory, base);
+  const diff = ['diff', '--relative', '--no-ext-diff', '--no-textconv', '-M', '--no-color'];
+  const rangeArgs = headTree ? [baseTree, headTree] : [baseTree];
+  const rawFields = git(directory, ...diff, '--name-status', '-z', ...rangeArgs, '--', '.');
+  const fields = rawFields ? rawFields.split('\0') : [];
+  const prefix = headTree ? git(directory, 'rev-parse', '--show-prefix').replace(/\r?\n$/, '') : '';
   const files = new Map(inventory.files.map((file) => [file.path, file]));
   const symbolsByFile = groupBy(inventory.symbols, (symbol) => symbol.location.file);
   const changed = new Set<CodeSymbol>();
   const notes: DiffNote[] = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const status = fields[i];
-    const path = fields[i + 1]!;
+
+  function readTargetSource(path: string): string {
+    if (headTree) {
+      return git(directory, 'show', `${headTree}:${prefix}${path}`);
+    }
+    const source = ts.sys.readFile(resolve(directory, path));
+    if (source === undefined) throw new Error(`Cannot read changed file: ${path}`);
+    return source;
+  }
+
+  for (let i = 0; i < fields.length;) {
+    const status = fields[i++];
+    if (!status) break;
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const oldPath = fields[i++];
+      const newPath = fields[i++];
+      if (oldPath === undefined || newPath === undefined) break;
+      if (!sourceExtension.test(oldPath) && !sourceExtension.test(newPath)) continue;
+      if (status.startsWith('R')) {
+        notes.push({ kind: 'renamed-file', from: oldPath, file: newPath });
+      }
+      if (!sourceExtension.test(newPath)) continue;
+      const file = files.get(newPath);
+      if (file?.status !== 'analyzed') {
+        notes.push({ kind: 'outside-scan', file: newPath, reason: file?.reason ?? 'not inventoried' });
+        continue;
+      }
+      if (status === 'R100') continue;
+      const patch = git(
+        directory,
+        ...diff,
+        '--unified=0',
+        '--inter-hunk-context=0',
+        ...rangeArgs,
+        '--',
+        oldPath,
+        newPath,
+      );
+      const source = readTargetSource(newPath);
+      mapHunks(patch, newPath, source, symbolsByFile.get(newPath) ?? [], changed, notes);
+      continue;
+    }
+    const path = fields[i++];
+    if (path === undefined) break;
     if (!sourceExtension.test(path)) continue;
     if (status === 'D') {
       notes.push({ kind: 'deleted-file', file: path });
@@ -178,9 +256,8 @@ export function changeImpact(directory: string, base: string, inventory: Invento
       notes.push({ kind: 'outside-scan', file: path, reason: file?.reason ?? 'not inventoried' });
       continue;
     }
-    const patch = git(directory, ...diff, '--unified=0', '--inter-hunk-context=0', tree, '--', path);
-    const source = ts.sys.readFile(resolve(directory, path));
-    if (source === undefined) throw new Error(`Cannot read changed file: ${path}`);
+    const patch = git(directory, ...diff, '--unified=0', '--inter-hunk-context=0', ...rangeArgs, '--', path);
+    const source = readTargetSource(path);
     mapHunks(patch, path, source, symbolsByFile.get(path) ?? [], changed, notes);
   }
   const byTarget = groupBy(inventory.references, (ref) => ref.targetId);
@@ -188,7 +265,8 @@ export function changeImpact(directory: string, base: string, inventory: Invento
     schemaVersion: 1 as const,
     kind: 'change-impact' as const,
     base,
-    baseTree: tree,
+    baseTree,
+    ...(headTree ? { headTree } : {}),
     snapshotId: inventory.snapshotId,
     completeness: inventory.completeness,
     diagnostics: inventory.diagnostics,
