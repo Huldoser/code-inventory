@@ -38,11 +38,14 @@ export function nextRouteEntries(inventory: Inventory) {
     .map((file) => file.path);
   if (!files.length) throw new Error('No analyzed Next.js App Router route files.');
   const routes = new Set(files);
+  const symbolsById = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
   const symbols = new Set<string>();
   for (const entry of inventory.exports) {
     if (!routes.has(entry.file) || !methods.has(entry.name)) continue;
-    if (!entry.targetId) throw new Error('Cannot resolve route handler ' + entry.file + '#' + entry.name);
-    symbols.add(entry.targetId);
+    const target = entry.targetId ? symbolsById.get(entry.targetId) : undefined;
+    if (!target || !callableKinds.has(target.kind))
+      throw new Error('Cannot resolve route handler ' + entry.file + '#' + entry.name);
+    symbols.add(target.id);
   }
   return { files, symbols: [...symbols].sort() };
 }

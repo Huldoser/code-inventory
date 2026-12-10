@@ -212,6 +212,7 @@ function analyze(
     return owners.get(source.fileName) === project;
   });
   for (const source of sources) collectDeclarations(source, null);
+  collectExportedVariables();
   for (const source of owned) {
     analyzed.add(portablePath(root, source.fileName));
     collectExports(source);
@@ -319,6 +320,79 @@ function analyze(
       containerId = symbol.id;
     }
     ts.forEachChild(node, (child) => collectDeclarations(child, containerId));
+  }
+
+  function hasExportModifier(node: ts.Node): boolean {
+    return (
+      ts.canHaveModifiers(node) &&
+      !!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+    );
+  }
+
+  function collectExportedVariables(): void {
+    const exportedSymbols = new Set<ts.Symbol>();
+    for (const source of sources) {
+      const moduleSymbol = checker.getSymbolAtLocation(source);
+      if (!moduleSymbol) continue;
+      for (const exported of checker.getExportsOfModule(moduleSymbol)) {
+        const target = canonical(exported);
+        if (target) exportedSymbols.add(target);
+        for (const declaration of target?.declarations ?? []) {
+          if (ts.isExportAssignment(declaration)) {
+            const expression = unwrap(declaration.expression);
+            if (ts.isIdentifier(expression)) {
+              const exprSymbol = canonical(checker.getSymbolAtLocation(expression));
+              if (exprSymbol) exportedSymbols.add(exprSymbol);
+            }
+          }
+        }
+      }
+    }
+
+    for (const source of sources) {
+      const ownedHere = owners.get(source.fileName) === project;
+      for (const statement of source.statements) {
+        if (!ts.isVariableStatement(statement)) continue;
+        if (!(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+        const statementExported = hasExportModifier(statement);
+        for (const declaration of statement.declarationList.declarations) {
+          if (!ts.isIdentifier(declaration.name)) continue;
+          const compilerSymbol = checker.getSymbolAtLocation(declaration.name);
+          if (!statementExported && (!compilerSymbol || !exportedSymbols.has(compilerSymbol))) continue;
+          if (compilerSymbol && bySymbol.has(compilerSymbol)) continue;
+          if (declaration.initializer) {
+            const init = unwrap(declaration.initializer);
+            if (ts.isArrowFunction(init) || ts.isFunctionExpression(init) || ts.isClassExpression(init)) continue;
+            if ((ts.isIdentifier(init) || ts.isPropertyAccessExpression(init)) && resolveExpression(init)) continue;
+          }
+          const at = location(declaration);
+          const symbol: CodeSymbol = {
+            id: `${at.file}:${at.start}:variable`,
+            name: declaration.name.text,
+            kind: 'variable',
+            location: at,
+            containerId: null,
+            scope: rules.scope(at.file),
+            exportedAs: [],
+          };
+          if (ownedHere) {
+            for (const existing of symbols) {
+              if (
+                existing.containerId === null &&
+                existing.location.file === at.file &&
+                existing.location.start >= at.start &&
+                existing.location.end <= at.end
+              ) {
+                existing.containerId = symbol.id;
+              }
+            }
+            symbols.push(symbol);
+          }
+          byNode.set(declaration, symbol);
+          if (compilerSymbol) bySymbol.set(compilerSymbol, symbol);
+        }
+      }
+    }
   }
 
   function hasDefaultModifier(node: ts.Node): boolean {
@@ -509,7 +583,7 @@ function analyze(
 
   function visit(node: ts.Node, callerId: string | null, callTargetNode?: ts.Node): void {
     const declaration = byNode.get(node);
-    if (declaration) callerId = declaration.id;
+    if (declaration && declaration.kind !== 'variable') callerId = declaration.id;
     if (ts.isImportDeclaration(node)) {
       const clause = node.importClause;
       const bindings = clause?.namedBindings;

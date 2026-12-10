@@ -103,13 +103,13 @@ describe('diffInventories (library)', () => {
     const padding = ' '.repeat(110);
     writeFileSync(
       file,
-      `export const first = [1].map((a) => a + 1);\n${padding}\nexport const second = [2].map((b) => b + 2);\n`,
+      `const first = [1].map((a) => a + 1);\n${padding}\nconst second = [2].map((b) => b + 2);\nvoid [first, second];\n`,
     );
     const before = scan(dir);
 
     writeFileSync(
       file,
-      `export const first = [1].map((a) => a + 1);\n${padding}\nexport const second = [2].map((b) => b + 2);\nexport const third = [3].map((c) => c + 3);\n`,
+      `const first = [1].map((a) => a + 1);\n${padding}\nconst second = [2].map((b) => b + 2);\nconst third = [3].map((c) => c + 3);\nvoid [first, second, third];\n`,
     );
     const after = scan(dir);
 
