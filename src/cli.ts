@@ -86,12 +86,13 @@ async function runMcpCli(args: string[]): Promise<void> {
       test: { type: 'string', multiple: true },
       tooling: { type: 'string', multiple: true },
       production: { type: 'string', multiple: true },
+      'skip-typecheck': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob]\n' +
+      'Usage: code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]\n' +
         'Start a read-only Model Context Protocol (MCP) server over stdio.\n',
     );
     return;
@@ -111,6 +112,7 @@ async function runMcpCli(args: string[]): Promise<void> {
       ...(values.production !== undefined ? { production: values.production } : {}),
     };
   }
+  if (values['skip-typecheck']) scanOptions.skipTypecheck = true;
   const { runMcpStdio } = await import('./mcp.ts');
   runMcpStdio({
     directory,
@@ -151,6 +153,7 @@ async function main(): Promise<void> {
       test: { type: 'string', multiple: true },
       tooling: { type: 'string', multiple: true },
       production: { type: 'string', multiple: true },
+      'skip-typecheck': { type: 'boolean' },
       format: { type: 'string', default: 'summary' },
       'changed-since': { type: 'string' },
       symbol: { type: 'string' },
@@ -161,8 +164,8 @@ async function main(): Promise<void> {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
-        '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob]\n',
+      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
+        '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]\n',
     );
     return;
   }
@@ -171,10 +174,11 @@ async function main(): Promise<void> {
   if (values.config !== undefined && values['no-config']) {
     throw new Error('--config cannot be combined with --no-config.');
   }
-  const scanOptions = values.project || values.exclude || values.test || values.tooling || values.production;
+  const scanOptions =
+    values.project || values.exclude || values.test || values.tooling || values.production || values['skip-typecheck'];
   if (values.from !== undefined && scanOptions) {
     throw new Error(
-      '--from cannot be combined with scan options (--project, --exclude, --test, --tooling, --production).',
+      '--from cannot be combined with scan options (--project, --exclude, --test, --tooling, --production, --skip-typecheck).',
     );
   }
   const directory = positionals[0] ?? '.';
@@ -187,9 +191,14 @@ async function main(): Promise<void> {
         : (loadConfig(directory)?.config ?? null);
   const configHasScanOptions =
     loadedConfig !== null &&
-    (loadedConfig.projects !== undefined || loadedConfig.exclude !== undefined || loadedConfig.scopes !== undefined);
+    (loadedConfig.projects !== undefined ||
+      loadedConfig.exclude !== undefined ||
+      loadedConfig.scopes !== undefined ||
+      loadedConfig.skipTypecheck !== undefined);
   if (values.from !== undefined && configHasScanOptions) {
-    throw new Error('--from cannot be combined with scan options in --config (projects, exclude, scopes).');
+    throw new Error(
+      '--from cannot be combined with scan options in --config (projects, exclude, scopes, skipTypecheck).',
+    );
   }
   const cliFileEntryQuery = Boolean(
     values.entry ||
@@ -330,6 +339,7 @@ async function main(): Promise<void> {
             tooling: [...(loadedConfig?.scopes?.tooling ?? []), ...(values.tooling ?? [])],
             production: [...(loadedConfig?.scopes?.production ?? []), ...(values.production ?? [])],
           },
+          skipTypecheck: Boolean(values['skip-typecheck'] || loadedConfig?.skipTypecheck),
         });
   let output: string;
   if (beforeInventory !== null) {

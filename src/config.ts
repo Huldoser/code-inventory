@@ -18,6 +18,7 @@ export interface ProjectConfig {
   workspaceEntries?: boolean;
   nextRoutes?: boolean;
   nextApp?: boolean;
+  skipTypecheck?: boolean;
   strict?: boolean;
 }
 
@@ -29,6 +30,7 @@ const BOOLEAN_KEYS = [
   'workspaceEntries',
   'nextRoutes',
   'nextApp',
+  'skipTypecheck',
   'strict',
 ] as const;
 const SCOPE_KEYS = ['test', 'tooling', 'production'] as const;
