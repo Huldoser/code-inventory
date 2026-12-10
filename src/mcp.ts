@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import manifest from '../package.json' with { type: 'json' };
+import { checkBoundaries, type BoundariesConfig, type BoundaryRule } from './boundaries.ts';
 import { callees, callers } from './call-graph.ts';
 import { changeImpact } from './change-impact.ts';
 import { scan } from './compiler.ts';
@@ -312,6 +313,41 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         includeTypeOnly: {
           type: 'boolean',
           description: 'Include explicit type-only module imports and re-exports when detecting cycles.',
+        },
+        ...COMMON_SCAN_PROPERTIES,
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'check_boundaries',
+    description:
+      'Check declarative module import boundary rules and optional cycle prohibitions (using inline arguments or code-inventory.json boundaries config).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        rules: {
+          type: 'array',
+          description: 'Optional forbidden import rules overriding code-inventory.json boundaries.rules.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              from: { type: 'array', items: { type: 'string' } },
+              disallow: { type: 'array', items: { type: 'string' } },
+              allowTypeOnly: { type: 'boolean' },
+              message: { type: 'string' },
+            },
+            required: ['name', 'from', 'disallow'],
+          },
+        },
+        noCycles: {
+          type: 'boolean',
+          description: 'Report module dependency cycles as boundary violations.',
+        },
+        includeTypeOnlyCycles: {
+          type: 'boolean',
+          description: 'Include explicit type-only edges when checking noCycles.',
         },
         ...COMMON_SCAN_PROPERTIES,
       },
@@ -691,6 +727,57 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         const refresh = optionalBoolean(args, 'refresh') ?? false;
         const { inventory } = getSnapshot(directoryArg, refresh);
         return moduleCycles(inventory, { includeTypeOnly });
+      }
+
+      case 'check_boundaries': {
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const { config, inventory } = getSnapshot(directoryArg, refresh);
+        const noCyclesArg = optionalBoolean(args, 'noCycles');
+        const includeTypeOnlyCyclesArg = optionalBoolean(args, 'includeTypeOnlyCycles');
+        let rulesArg: BoundaryRule[] | undefined;
+        if (args.rules !== undefined) {
+          if (!Array.isArray(args.rules)) throw new Error('Invalid argument "rules": expected an array.');
+          rulesArg = args.rules.map((raw, i) => {
+            if (!isRecord(raw)) throw new Error(`Invalid argument "rules[${i}]": expected an object.`);
+            const ruleName = requiredString(raw, 'name');
+            const from = optionalStringArray(raw, 'from');
+            const disallow = optionalStringArray(raw, 'disallow');
+            if (!from?.length)
+              throw new Error(`Invalid argument "rules[${i}].from": expected a non-empty string array.`);
+            if (!disallow?.length)
+              throw new Error(`Invalid argument "rules[${i}].disallow": expected a non-empty string array.`);
+            const allowTypeOnly = optionalBoolean(raw, 'allowTypeOnly');
+            const message = optionalString(raw, 'message');
+            return {
+              name: ruleName,
+              from,
+              disallow,
+              ...(allowTypeOnly !== undefined ? { allowTypeOnly } : {}),
+              ...(message !== undefined ? { message } : {}),
+            };
+          });
+        }
+        const effective: BoundariesConfig = {
+          ...(rulesArg !== undefined
+            ? { rules: rulesArg }
+            : config?.boundaries?.rules
+              ? { rules: config.boundaries.rules }
+              : {}),
+          ...(noCyclesArg !== undefined
+            ? { noCycles: noCyclesArg }
+            : config?.boundaries?.noCycles !== undefined
+              ? { noCycles: config.boundaries.noCycles }
+              : {}),
+          ...(includeTypeOnlyCyclesArg !== undefined
+            ? { includeTypeOnlyCycles: includeTypeOnlyCyclesArg }
+            : config?.boundaries?.includeTypeOnlyCycles !== undefined
+              ? { includeTypeOnlyCycles: config.boundaries.includeTypeOnlyCycles }
+              : {}),
+        };
+        if (!effective.rules?.length && !effective.noCycles) {
+          throw new Error('No boundary rules provided or configured in code-inventory.json.');
+        }
+        return checkBoundaries(inventory, effective);
       }
 
       default:

@@ -34,6 +34,8 @@ export {
   reachabilityDot,
 } from './cycles.ts';
 export type { ModuleCyclesReport, ModuleCycle, ModuleCycleEdge, ModuleGraphOptions } from './cycles.ts';
+export { checkBoundaries, boundariesText, boundariesMarkdown } from './boundaries.ts';
+export type { BoundaryRule, BoundariesConfig, BoundaryViolation, BoundaryReport } from './boundaries.ts';
 export { loadConfig } from './config.ts';
 export type { ProjectConfig } from './config.ts';
 export { createMcpServer } from './mcp.ts';
