@@ -49,7 +49,7 @@ appear separately. Add `--format markdown` for a Markdown report suitable for pu
 `--format json` to consume one shortest path of calls, constructions, or JSX elements per candidate test and changed
 declaration. The query uses the current checkout, including staged and unstaged edits.
 
-Use `--workspace-entries` to trace npm or pnpm workspace packages (from `package.json` `workspaces` or `pnpm-workspace.yaml`) and identify which manifest selected each file.
+Use `--workspace-entries` to trace npm or pnpm workspace packages (from `package.json` `workspaces` or `pnpm-workspace.yaml`) and identify which manifest selected each file. In workspace monorepos without root TypeScript solution `references`, `scan()` also auto-discovers per-workspace `tsconfig.json` (or `jsconfig.json`) files so each package's compiler options, path aliases, and output mappings apply automatically.
 Use `--next-routes` at a Next.js app root to trace exported HTTP handlers, or `--next-app` to trace Next.js App Router convention files (pages, layouts, route handlers, error/loading/not-found/template/default/metadata routes, middleware/proxy, and instrumentation) and their directly resolved callable framework exports.
 
 For convention-based entry points, use a quoted pattern such as `--entry-glob 'src/routes/**/+page.ts'`. Combine it with `--package-entries` to include a package’s public entry files. Add `--entry-exports` with any file entry option to also assume that callable declarations exported or re-exported from those entry files (functions, methods, constructors, and exported classes with their constructors and methods) may be invoked externally.

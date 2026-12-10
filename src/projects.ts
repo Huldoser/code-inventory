@@ -1,9 +1,11 @@
 import ts from 'typescript';
-import { existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { compare, hashFile, portablePath, scopeOf } from './discovery.ts';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, posix, resolve } from 'node:path';
+import picomatch from 'picomatch/posix.js';
+import { compare, discover, hashFile, portablePath, scopeOf } from './discovery.ts';
 import { globMatcher } from './globs.ts';
 import type { Scope } from './model.ts';
+import { parsePnpmWorkspacePackages } from './pnpm-workspace.ts';
 
 export interface ScanOptions {
   projects?: readonly string[];
@@ -35,15 +37,81 @@ export function fileRules(options: ScanOptions) {
   };
 }
 
+function workspacePatternsIfPresent(root: string): string[] | null {
+  const rootManifest = resolve(root, 'package.json');
+  if (existsSync(rootManifest)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(rootManifest, 'utf8'));
+      if (parsed && typeof parsed === 'object' && 'workspaces' in parsed && parsed.workspaces !== undefined) {
+        const ws = parsed.workspaces as { packages?: unknown } | unknown;
+        const patterns = ws && typeof ws === 'object' && !Array.isArray(ws) && 'packages' in ws ? ws.packages : ws;
+        if (Array.isArray(patterns) && patterns.every((p) => typeof p === 'string')) return patterns;
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  }
+  const pnpmWorkspace = resolve(root, 'pnpm-workspace.yaml');
+  if (existsSync(pnpmWorkspace)) {
+    try {
+      return parsePnpmWorkspacePackages(readFileSync(pnpmWorkspace, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function matchWorkspaceMember(patterns: readonly string[]): (member: string) => boolean {
+  let excluded: string[] = [];
+  let included: string[] = [];
+  for (const entry of patterns) {
+    const bangs = entry.length - entry.replace(/^!+/, '').length;
+    const pattern = entry.slice(bangs).replace(/^\.?\/+/, '');
+    if (!pattern) continue;
+    if (bangs % 2 === 1) excluded.push(pattern);
+    else {
+      excluded = excluded.filter((exclusion) => !picomatch(exclusion, { posix: true })(pattern));
+      included.push(pattern);
+    }
+  }
+  for (const exclusion of excluded) {
+    included = included.filter((pattern) => !picomatch(exclusion, { posix: true })(pattern));
+  }
+  if (!included.length) return () => false;
+  const include = picomatch(
+    included.map((pattern) => pattern.replaceAll('\\', '/').replace(/\/+$/, '')),
+    { posix: true },
+  );
+  const exclude = excluded.length ? picomatch(excluded, { dot: true, posix: true }) : () => false;
+  return (member) => include(member) && !exclude(member) && !exclude(member + '/');
+}
+
+function discoverWorkspaceConfigs(root: string): string[] {
+  const patterns = workspacePatternsIfPresent(root);
+  if (!patterns?.length) return [];
+  const selected = matchWorkspaceMember(patterns);
+  const manifests = discover(root, (name) => name === 'package.json').map((path) => portablePath(root, path));
+  const configs: string[] = [];
+  for (const manifest of manifests) {
+    if (manifest === 'package.json') continue;
+    const member = posix.dirname(manifest);
+    if (!selected(member)) continue;
+    const config = ['tsconfig.json', 'jsconfig.json'].map((name) => resolve(root, member, name)).find(existsSync);
+    if (config) configs.push(config);
+  }
+  return configs;
+}
+
 /** Read selected configurations and follow their project references without building them. */
 export function loadProjects(root: string, requested: readonly string[] = []) {
-  const paths = requested.length
-    ? requested.map((path) => resolve(root, path))
-    : ['tsconfig.json', 'jsconfig.json']
-        .map((path) => resolve(root, path))
-        .filter(existsSync)
-        .slice(0, 1);
-  const entries = [...new Set(paths)].sort(compare);
+  const rootConfig = requested.length
+    ? undefined
+    : ['tsconfig.json', 'jsconfig.json'].map((path) => resolve(root, path)).find(existsSync);
+  const entrySet = new Set<string>(
+    requested.length ? requested.map((path) => resolve(root, path)) : rootConfig ? [rootConfig] : [],
+  );
   const projects = new Map<string, Project>();
   const inputs = new Map<string, string>();
   const diagnostics: ts.Diagnostic[] = [];
@@ -70,10 +138,20 @@ export function loadProjects(root: string, requested: readonly string[] = []) {
     for (const reference of project.references) load(ts.resolveProjectReferencePath(reference));
   }
 
-  for (const entry of entries) {
+  for (const entry of [...entrySet].sort(compare)) {
     if (!existsSync(entry)) throw new Error('Project configuration does not exist: ' + portablePath(root, entry));
     load(entry);
   }
+  if (!requested.length) {
+    const rootHasReferences = rootConfig ? (projects.get(rootConfig)?.references.length ?? 0) > 0 : false;
+    if (!rootHasReferences) {
+      for (const config of discoverWorkspaceConfigs(root).sort(compare)) {
+        entrySet.add(config);
+        load(config);
+      }
+    }
+  }
+  const entries = [...entrySet].sort(compare);
   const ordered = [...projects.values()].sort((a, b) => compare(a.path!, b.path!));
   if (!ordered.length) {
     ordered.push({

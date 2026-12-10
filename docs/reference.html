@@ -411,10 +411,13 @@
         <pre><code>node dist/cli.js . --project tsconfig.build.json --exclude '**/generated/**' --test 'qa/**'</code></pre>
         <p>
           The scanner discovers TS, TSX, JS, JSX, MTS, CTS, MJS, and CJS files. By default it reads the root
-          <code>tsconfig.json</code>, falling back to <code>jsconfig.json</code>, then to discovered source. Configs
-          supply compiler options, root file selection, and path aliases. A solution config with an empty
-          <code>files</code> list can select a reference graph. Imported source may enter a program even when excluded
-          from the config’s root list.
+          <code>tsconfig.json</code>, falling back to <code>jsconfig.json</code>. In npm or pnpm workspace monorepos
+          (with <code>package.json</code> <code>workspaces</code> or <code>pnpm-workspace.yaml</code>), when no root
+          solution <code>references</code> are declared, the scanner also auto-discovers per-workspace
+          <code>tsconfig.json</code> (or <code>jsconfig.json</code>) files across matched workspace members and follows
+          their project references. When no configs exist, it falls back to discovered source. Configs supply compiler
+          options, root file selection, and path aliases. A solution config with an empty <code>files</code> list can
+          select a reference graph. Imported source may enter a program even when excluded from the config’s root list.
         </p>
         <p>
           Each file is counted once. If multiple configs explicitly include a file, the one with the shortest relative
