@@ -30,22 +30,23 @@ The lines that follow identify each reference by file, line, column, kind, and s
 
 ## Choose a report
 
-| Question                              | Command from the repository root                                             |
-| ------------------------------------- | ---------------------------------------------------------------------------- |
-| What declarations are in the fixture? | `node dist/cli.js test/fixtures/basic`                                       |
-| What can the application entry reach? | `node dist/cli.js test/fixtures/basic --entry app.ts --format markdown`      |
-| How does an entry reach one symbol?   | `node dist/cli.js test/fixtures/basic --entry app.ts --path normalize`       |
-| Who transitively calls a symbol?      | `node dist/cli.js test/fixtures/basic --callers normalize`                   |
-| What does a symbol transitively call? | `node dist/cli.js test/fixtures/basic --callees main --depth 2`              |
-| How do I save the full snapshot?      | `node dist/cli.js test/fixtures/basic --format json --output inventory.json` |
-| How do I query a saved snapshot?      | `node dist/cli.js --from inventory.json --symbol normalize`                  |
-| How do I compare two snapshots?       | `node dist/cli.js --diff before.json --from after.json --format markdown`    |
-| Are there circular module imports?    | `node dist/cli.js test/fixtures/basic --cycles`                              |
-| Do imports violate layer rules?       | `node dist/cli.js . --check-boundaries --strict`                             |
-| Are package.json dependencies clean?  | `node dist/cli.js . --deps`                                                  |
-| How do I export a Mermaid/DOT graph?  | `node dist/cli.js test/fixtures/basic --format mermaid`                      |
-| How do I scan one TypeScript project? | `node dist/cli.js . --project tsconfig.build.json`                           |
-| How do I expose tools to AI agents?   | `node dist/cli.js mcp test/fixtures/basic`                                   |
+| Question                              | Command from the repository root                                              |
+| ------------------------------------- | ----------------------------------------------------------------------------- |
+| What declarations are in the fixture? | `node dist/cli.js test/fixtures/basic`                                        |
+| What can the application entry reach? | `node dist/cli.js test/fixtures/basic --entry app.ts --format markdown`       |
+| How does an entry reach one symbol?   | `node dist/cli.js test/fixtures/basic --entry app.ts --path normalize`        |
+| Who transitively calls a symbol?      | `node dist/cli.js test/fixtures/basic --callers normalize`                    |
+| What does a symbol transitively call? | `node dist/cli.js test/fixtures/basic --callees main --depth 2`               |
+| How do I save the full snapshot?      | `node dist/cli.js test/fixtures/basic --format json --output inventory.json`  |
+| How do I query a saved snapshot?      | `node dist/cli.js --from inventory.json --symbol normalize`                   |
+| How do I compare two snapshots?       | `node dist/cli.js --diff before.json --from after.json --format markdown`     |
+| Are there circular module imports?    | `node dist/cli.js test/fixtures/basic --cycles`                               |
+| Do imports violate layer rules?       | `node dist/cli.js . --check-boundaries --strict`                              |
+| Are package.json dependencies clean?  | `node dist/cli.js . --deps`                                                   |
+| How do I export a Mermaid/DOT graph?  | `node dist/cli.js test/fixtures/basic --format mermaid`                       |
+| How do I export SARIF for CI?         | `node dist/cli.js . --check-boundaries --format sarif --output results.sarif` |
+| How do I scan one TypeScript project? | `node dist/cli.js . --project tsconfig.build.json`                            |
+| How do I expose tools to AI agents?   | `node dist/cli.js mcp test/fixtures/basic`                                    |
 
 In a Git checkout, run `npx code-inventory . --changed-since main` (or pass a commit range such as `main..HEAD` or `main...HEAD`) to see the declarations touched by tracked
 source changes, their exports, and references grouped by caller or test file. Deleted files, renamed files, and removed base lines
@@ -64,9 +65,11 @@ Use `--callers <name-or-id>` or `--callees <name-or-id>` to traverse transitive 
 
 Use `--cycles` to detect strongly connected module dependency cycles among analyzed files (skipping type-only imports/re-exports by default; supports `summary`, `markdown`, `json`, `mermaid`, and `dot` output, and works with `--from`). Pass `--format mermaid` or `--format dot` on default scans, `--cycles`, `--callers`/`--callees`, or entry reachability queries to export deterministic Mermaid flowcharts or Graphviz DOT graphs for architecture visualization.
 
-Use `--check-boundaries` to validate declarative module import rules (`boundaries.rules` with `from` and `disallow` globs and optional `allowTypeOnly`/`message`, plus `boundaries.noCycles`) configured in `code-inventory.json` or `--config <file>`. Supports `summary`, `markdown`, and `json` output (`kind: 'boundary-report'`), works with `--from`, and sets exit code 2 under `--strict` when violations exist or the scan is partial.
+Use `--check-boundaries` to validate declarative module import rules (`boundaries.rules` with `from` and `disallow` globs and optional `allowTypeOnly`/`message`, plus `boundaries.noCycles`) configured in `code-inventory.json` or `--config <file>`. Supports `summary`, `markdown`, `json` (`kind: 'boundary-report'`), and `sarif` output, works with `--from`, and sets exit code 2 under `--strict` when violations exist or the scan is partial.
 
-Use `--deps` to statically audit external package imports against root and workspace `package.json` manifests (reporting unlisted/phantom imports, production runtime imports of `devDependencies`, and declared packages with no static source imports found, while accounting for Node built-ins, `@types/*` pairs, self-references, and `tsconfig.json` path aliases). Supports `summary`, `markdown`, and `json` output (`kind: 'dependency-audit'`) and works with `--from`.
+Use `--deps` to statically audit external package imports against root and workspace `package.json` manifests (reporting unlisted/phantom imports, production runtime imports of `devDependencies`, and declared packages with no static source imports found, while accounting for Node built-ins, `@types/*` pairs, self-references, and `tsconfig.json` path aliases). Supports `summary`, `markdown`, `json` (`kind: 'dependency-audit'`), and `sarif` output, and works with `--from`.
+
+Use `--format sarif` on default scans (findings and diagnostics), `--cycles`, `--check-boundaries`, or `--deps` to emit deterministic SARIF 2.1.0 logs ready for GitHub Code Scanning.
 
 Use `--from <inventory-json>` to load a previously saved `schemaVersion` 1 full inventory and run queries (`--symbol`, `--callers`, `--callees`, `--cycles`, entry reachability, `--path`, `--changed-since`, `--diff`, or report formatting) without rescanning source files.
 

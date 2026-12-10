@@ -45,6 +45,8 @@ export type {
   DevInProductionDependency,
   DeclaredDependencyWithoutImports,
 } from './deps.ts';
+export { inventorySarif, cyclesSarif, boundariesSarif, depsSarif } from './sarif.ts';
+export type { SarifLog, SarifRule, SarifResult, SarifLocation } from './sarif.ts';
 export { loadConfig } from './config.ts';
 export type { ProjectConfig } from './config.ts';
 export { createMcpServer } from './mcp.ts';

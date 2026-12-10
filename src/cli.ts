@@ -26,6 +26,7 @@ import type { ScanOptions } from './projects.ts';
 import { selectSymbol, usages } from './query.ts';
 import { entryPath, reachability } from './reachability.ts';
 import { callGraphText, entryPathText, markdown, reachabilityText, summary, usageText } from './report.ts';
+import { boundariesSarif, cyclesSarif, depsSarif, inventorySarif } from './sarif.ts';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -180,13 +181,13 @@ async function main(): Promise<void> {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--check-boundaries] [--deps] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
+      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--check-boundaries] [--deps] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot|sarif] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
         '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]\n',
     );
     return;
   }
   if (positionals.length > 1) throw new Error('Provide at most one directory.');
-  if (!['summary', 'json', 'markdown', 'mermaid', 'dot'].includes(values.format))
+  if (!['summary', 'json', 'markdown', 'mermaid', 'dot', 'sarif'].includes(values.format))
     throw new Error(`Unknown format: ${values.format}`);
   if (values.config !== undefined && values['no-config']) {
     throw new Error('--config cannot be combined with --no-config.');
@@ -241,6 +242,7 @@ async function main(): Promise<void> {
     callGraphQuery ||
     values.symbol !== undefined;
   const graphFormat = values.format === 'mermaid' || values.format === 'dot';
+  const sarifFormat = values.format === 'sarif';
   if (
     values.diff !== undefined &&
     (cliEntryQuery ||
@@ -258,7 +260,7 @@ async function main(): Promise<void> {
       '--diff cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, --cycles, --check-boundaries, --deps, or --changed-since.',
     );
   }
-  if (values.diff !== undefined && graphFormat) {
+  if (values.diff !== undefined && (graphFormat || sarifFormat)) {
     throw new Error('--diff supports summary, markdown, and json formats.');
   }
   if (
@@ -293,7 +295,7 @@ async function main(): Promise<void> {
     );
   }
   if (boundariesQuery && graphFormat) {
-    throw new Error('--check-boundaries supports summary, markdown, and json formats.');
+    throw new Error('--check-boundaries supports summary, markdown, json, and sarif formats.');
   }
   if (
     depsQuery &&
@@ -310,7 +312,7 @@ async function main(): Promise<void> {
     );
   }
   if (depsQuery && graphFormat) {
-    throw new Error('--deps supports summary, markdown, and json formats.');
+    throw new Error('--deps supports summary, markdown, json, and sarif formats.');
   }
   if (values.path !== undefined && values.symbol !== undefined) {
     throw new Error('Select either --path or --symbol.');
@@ -319,7 +321,7 @@ async function main(): Promise<void> {
   if (values.symbol !== undefined && values['include-reads']) {
     throw new Error('--include-reads cannot be combined with --symbol.');
   }
-  if (values.symbol !== undefined && (values.format === 'markdown' || graphFormat)) {
+  if (values.symbol !== undefined && (values.format === 'markdown' || graphFormat || sarifFormat)) {
     throw new Error('--symbol supports summary and json formats.');
   }
   if (values.callers !== undefined && values.callees !== undefined) {
@@ -350,7 +352,7 @@ async function main(): Promise<void> {
       '--callers and --callees cannot be combined with entry options, --include-reads, --symbol, --path, or --changed-since.',
     );
   }
-  if (callGraphQuery && values.format === 'markdown') {
+  if (callGraphQuery && (values.format === 'markdown' || sarifFormat)) {
     throw new Error('--callers and --callees support summary, json, mermaid, and dot formats.');
   }
   if (
@@ -359,10 +361,10 @@ async function main(): Promise<void> {
   ) {
     throw new Error('--changed-since cannot be combined with entry options, --include-reads, --symbol, or --path.');
   }
-  if (base !== undefined && graphFormat) {
+  if (base !== undefined && (graphFormat || sarifFormat)) {
     throw new Error('--changed-since supports summary, markdown, and json formats.');
   }
-  if (values.path !== undefined && (values.format === 'markdown' || graphFormat)) {
+  if (values.path !== undefined && (values.format === 'markdown' || graphFormat || sarifFormat)) {
     throw new Error('--path supports summary and json formats.');
   }
   const effectiveEntries = standaloneNonEntryQuery
@@ -414,6 +416,9 @@ async function main(): Promise<void> {
   if (useEntryExports && !effectiveFileEntryQuery) {
     throw new Error('Select at least one entry file when using --entry-exports.');
   }
+  if (effectiveEntryQuery && sarifFormat) {
+    throw new Error('Entry reachability supports summary, markdown, json, mermaid, and dot formats.');
+  }
   const boundaryConfig = boundariesQuery ? loadedConfig?.boundaries : undefined;
   if (boundariesQuery && (!boundaryConfig || (!boundaryConfig.rules?.length && !boundaryConfig.noCycles))) {
     throw new Error(
@@ -450,29 +455,35 @@ async function main(): Promise<void> {
     output =
       values.format === 'json'
         ? JSON.stringify(report, null, 2) + '\n'
-        : values.format === 'markdown'
-          ? boundariesMarkdown(report)
-          : boundariesText(report);
+        : values.format === 'sarif'
+          ? JSON.stringify(boundariesSarif(report), null, 2) + '\n'
+          : values.format === 'markdown'
+            ? boundariesMarkdown(report)
+            : boundariesText(report);
   } else if (depsQuery) {
     const report = dependencyAudit(directory, inventory);
     output =
       values.format === 'json'
         ? JSON.stringify(report, null, 2) + '\n'
-        : values.format === 'markdown'
-          ? depsMarkdown(report)
-          : depsText(report);
+        : values.format === 'sarif'
+          ? JSON.stringify(depsSarif(report), null, 2) + '\n'
+          : values.format === 'markdown'
+            ? depsMarkdown(report)
+            : depsText(report);
   } else if (cyclesQuery) {
     const report = moduleCycles(inventory);
     output =
       values.format === 'json'
         ? JSON.stringify(report, null, 2) + '\n'
-        : values.format === 'markdown'
-          ? cyclesMarkdown(report)
-          : values.format === 'mermaid'
-            ? moduleGraphMermaid(inventory, { cyclesOnly: true })
-            : values.format === 'dot'
-              ? moduleGraphDot(inventory, { cyclesOnly: true })
-              : cyclesText(report);
+        : values.format === 'sarif'
+          ? JSON.stringify(cyclesSarif(report), null, 2) + '\n'
+          : values.format === 'markdown'
+            ? cyclesMarkdown(report)
+            : values.format === 'mermaid'
+              ? moduleGraphMermaid(inventory, { cyclesOnly: true })
+              : values.format === 'dot'
+                ? moduleGraphDot(inventory, { cyclesOnly: true })
+                : cyclesText(report);
   } else if (base !== undefined) {
     const report = changeImpact(directory, base, inventory);
     output =
@@ -563,13 +574,15 @@ async function main(): Promise<void> {
             : selected
               ? usageText(selected) +
                 `Analysis: ${inventory.completeness}; ${inventory.diagnostics.length} diagnostics\n`
-              : values.format === 'mermaid'
-                ? moduleGraphMermaid(inventory)
-                : values.format === 'dot'
-                  ? moduleGraphDot(inventory)
-                  : values.format === 'markdown'
-                    ? markdown(inventory)
-                    : summary(inventory);
+              : values.format === 'sarif'
+                ? JSON.stringify(inventorySarif(inventory), null, 2) + '\n'
+                : values.format === 'mermaid'
+                  ? moduleGraphMermaid(inventory)
+                  : values.format === 'dot'
+                    ? moduleGraphDot(inventory)
+                    : values.format === 'markdown'
+                      ? markdown(inventory)
+                      : summary(inventory);
     }
   }
   if (values.output) writeFileSync(values.output, output, { flag: 'wx' });
