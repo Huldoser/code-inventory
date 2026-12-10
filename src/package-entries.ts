@@ -121,6 +121,92 @@ function workspaceMatcher(patterns: readonly string[]): (member: string) => bool
   return (member) => include(member) && !exclude(member) && !exclude(member + '/');
 }
 
+function ownsPackageFile(directory: string, member: string, file: string): boolean {
+  if (member && !file.startsWith(member + '/')) return false;
+  let current = posix.dirname(file);
+  const rootDir = member || '.';
+  while (current !== rootDir && current !== '.' && current !== '') {
+    if (existsSync(resolve(directory, current, 'package.json'))) return false;
+    const parent = posix.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return true;
+}
+
+function collectReferencedImports(
+  directory: string,
+  inventory: Inventory,
+  member: string,
+  importsMap: Record<string, unknown>,
+  analyzed: Set<string>,
+  remember: (path: string, field: string) => void,
+): void {
+  const keys = Object.keys(importsMap).filter((key) => key.startsWith('#'));
+  if (!keys.length) return;
+  const wildcardKeys = keys
+    .filter((key) => key.includes('*'))
+    .sort((a, b) => b.indexOf('*') - a.indexOf('*') || b.length - a.length)
+    .map((key) => ({ key, parts: key.split('*') }));
+  if (wildcardKeys.some(({ parts }) => parts.length !== 2)) {
+    throw new Error('An import subpath pattern must contain one star.');
+  }
+  const referenced = new Set<string>();
+  for (const dep of inventory.modules) {
+    if (dep.typeOnly || !dep.specifier.startsWith('#')) continue;
+    if (!analyzed.has(dep.location.file)) continue;
+    if (!ownsPackageFile(directory, member, dep.location.file)) continue;
+    referenced.add(dep.specifier);
+  }
+  if (!referenced.size) return;
+
+  function addImportTarget(target: unknown, key: string, captured: string | null): void {
+    if (typeof target !== 'string' || !target) {
+      throw new Error('Package entry requires an explicit local source path. Use --entry to select it.');
+    }
+    // Node #imports may point to external bare package specifiers; skip non-local targets.
+    if (!target.startsWith('./')) return;
+    if (
+      (target.includes('*') && captured === null) ||
+      posix.isAbsolute(target) ||
+      target.includes('\\') ||
+      target.split('/').includes('..')
+    ) {
+      throw new Error('Package entry requires an explicit local source path. Use --entry to select it.');
+    }
+    const substituted = captured === null ? target : target.replaceAll('*', () => captured);
+    if (/\.json$|\.d\.[cm]?ts$/.test(substituted)) return;
+    remember(posix.join(member, substituted), 'imports[' + key + ']');
+  }
+
+  function collectTarget(target: unknown, key: string, captured: string | null): void {
+    if (target === null) return;
+    if (Array.isArray(target)) {
+      for (const item of target) collectTarget(item, key, captured);
+    } else if (typeof target === 'object') {
+      for (const [condition, value] of Object.entries(target)) {
+        if (condition !== 'types' && !condition.startsWith('types@')) collectTarget(value, key, captured);
+      }
+    } else {
+      addImportTarget(target, key, captured);
+    }
+  }
+
+  for (const specifier of [...referenced].sort()) {
+    if (Object.prototype.hasOwnProperty.call(importsMap, specifier)) {
+      collectTarget(importsMap[specifier], specifier, null);
+      continue;
+    }
+    for (const { key, parts } of wildcardKeys) {
+      const value = capture(parts, specifier);
+      if (value !== null) {
+        collectTarget(importsMap[key], key, value);
+        break;
+      }
+    }
+  }
+}
+
 function manifestEntries(directory: string, inventory: Inventory, member: string, allowEmpty: boolean): EntryOrigin[] {
   const manifestPath = posix.join(member, 'package.json');
   const manifest = JSON.parse(readFileSync(resolve(directory, manifestPath), 'utf8'));
@@ -164,11 +250,18 @@ function manifestEntries(directory: string, inventory: Inventory, member: string
   }
   if (subpaths.length) {
     for (const key of subpaths) collect(exports[key], key);
-  } else if ('exports' in manifest) collect(exports);
-  else if ('main' in manifest) add(manifest.main, 'main');
+  } else if ('exports' in manifest) {
+    collect(exports);
+  } else {
+    if ('main' in manifest) add(manifest.main, 'main');
+    if ('module' in manifest) add(manifest.module, 'module');
+  }
   if (typeof manifest.bin === 'string') add(manifest.bin, 'bin');
   else if (manifest.bin) Object.entries(manifest.bin).forEach(([name, target]) => add(target, 'bin.' + name));
   const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
+  if (manifest.imports && typeof manifest.imports === 'object' && !Array.isArray(manifest.imports)) {
+    collectReferencedImports(directory, inventory, member, manifest.imports, analyzed, remember);
+  }
   if (!patterns.length) {
     if (!files.size && allowEmpty) return [];
     if (!files.size) throw new Error('No explicit package entries. Select a source file with --entry.');

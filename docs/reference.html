@@ -178,15 +178,19 @@
           </dd>
           <dt><code>--package-entries</code></dt>
           <dd>
-            Trace module initialization from the root package's exports (or main) and bin targets. All runtime
-            conditions and array alternatives contribute roots. Type-only branches, declaration files and JSON targets
-            are skipped. Combine with --entry for framework or implicit roots. For compiled packages select the emitting
-            --project so the compiler can map outputs to analyzed inputs. Subpath patterns such as
-            <code>"./features/*": "./dist/*.js"</code> expand against analyzed files and their predicted JavaScript
-            outputs. An exact subpath or a more specific pattern takes precedence, including private paths blocked with
-            <code>null</code>. If a target pattern has no matching source or predicted output, select its source
-            explicitly with <code>--entry</code>. By default, external invocations of exported declarations are outside
-            this trace; add <code>--entry-exports</code> to include callable exports from the selected entry files.
+            Trace module initialization from the root package's <code>exports</code> (or legacy <code>main</code> and
+            <code>module</code> when <code>exports</code> is absent), <code>bin</code> targets, and local runtime
+            targets resolved from referenced <code>#imports</code> subpath imports in <code>package.json</code>. All
+            runtime conditions and array alternatives contribute roots, while external bare package specifiers in
+            <code>imports</code>, type-only branches, declaration files, and JSON targets are skipped. Unreferenced
+            <code>#imports</code> entries are not treated as public roots. Combine with --entry for framework or
+            implicit roots. For compiled packages select the emitting --project so the compiler can map outputs to
+            analyzed inputs. Subpath patterns such as <code>"./features/*": "./dist/*.js"</code> expand against analyzed
+            files and their predicted JavaScript outputs. An exact subpath or a more specific pattern takes precedence,
+            including private paths blocked with <code>null</code>. If a target pattern has no matching source or
+            predicted output, select its source explicitly with <code>--entry</code>. By default, external invocations
+            of exported declarations are outside this trace; add <code>--entry-exports</code> to include callable
+            exports from the selected entry files.
           </dd>
           <dt><code>--entry-exports</code></dt>
           <dd>
