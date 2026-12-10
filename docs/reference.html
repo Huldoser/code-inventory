@@ -469,6 +469,18 @@
             imports, <code>devDependencies</code> imported in production, and declared packages with no static source
             imports found.
           </dd>
+          <dt><code>module_graph</code></dt>
+          <dd>
+            Returns the module dependency graph among analyzed files as structured JSON (<code>nodes</code>,
+            <code>edges</code>, <code>cycles</code>) or Mermaid/DOT text (<code>format</code>: <code>"json"</code> |
+            <code>"mermaid"</code> | <code>"dot"</code>, optional <code>cyclesOnly</code> and
+            <code>includeTypeOnly</code>).
+          </dd>
+          <dt><code>diff_inventories</code></dt>
+          <dd>
+            Compares a saved <code>schemaVersion</code> 1 inventory JSON snapshot (<code>beforePath</code>) against
+            either the live scanned directory or a second saved snapshot (<code>afterPath</code>).
+          </dd>
         </dl>
         <h2 id="exit-codes">Exit codes</h2>
         <dl>
@@ -571,8 +583,9 @@
           A symbol query returns a <code>usage</code> object with its symbol, counts, and references alongside schema
           version, snapshot ID, diagnostics, and completeness. An entry query returns the selected <code>entries</code>,
           <code>reached</code> nodes with shortest-path predecessors, <code>declarations</code> labeled
-          <code>reachable</code> or <code>no-known-path</code>, and optional <code>indirectlyReferenced</code> entries
-          for unreached declarations read from reached code, along with snapshot ID, completeness, diagnostics, and
+          <code>reachable</code> or <code>no-known-path</code>, optional <code>indirectlyReferenced</code> entries for
+          unreached declarations read from reached code, and optional <code>unreachedFiles</code> listing analyzed files
+          with no reached module node or declaration, along with snapshot ID, completeness, diagnostics, and
           limitations. An entry-path query (<code>--path</code>) returns <code>schemaVersion</code> 1, <code>kind</code>
           <code>entry-path</code>, the selected entry metadata, the resolved <code>target</code> symbol, and
           <code>path</code> (an ordered array of reached nodes from an entry to the target, or <code>null</code> when
@@ -647,9 +660,10 @@
             <code>--next-routes</code>, <code>--next-app</code>, or <code>--entry-exports</code>). Use
             <code>reached</code> to reconstruct paths and <code>declarations</code> to look up reachability status. When
             unreached declarations are read from reached code, the optional <code>indirectlyReferenced</code> array
-            lists each declaration and its reading sites (omitted when empty). Step kinds in
-            <code>reached[].via.kind</code> include module edges, <code>call</code>, <code>construct</code>,
-            <code>jsx</code>, and (with <code>--include-reads</code>) <code>read</code>;
+            lists each declaration and its reading sites (omitted when empty). When analyzed files have no reached
+            module node or declaration, the optional <code>unreachedFiles</code> array lists them (omitted when empty).
+            Step kinds in <code>reached[].via.kind</code> include module edges, <code>call</code>,
+            <code>construct</code>, <code>jsx</code>, and (with <code>--include-reads</code>) <code>read</code>;
             <code>changes[].tests[].path[].kind</code> in change-impact reports includes <code>call</code>,
             <code>construct</code>, and <code>jsx</code>.
           </dd>

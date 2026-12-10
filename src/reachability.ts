@@ -28,6 +28,7 @@ export interface Reachability {
   reached: { id: string; via: Step | null }[];
   declarations: { id: string; name: string; location: Location; status: 'reachable' | 'no-known-path' }[];
   indirectlyReferenced?: IndirectReference[];
+  unreachedFiles?: string[];
   limitations: string[];
 }
 
@@ -178,6 +179,14 @@ export function reachability(
       references: refs,
     });
   }
+  const reachedFiles = new Set<string>();
+  for (const id of paths.keys()) {
+    if (id.startsWith('module:')) reachedFiles.add(id.slice('module:'.length));
+  }
+  for (const decl of declarations) {
+    if (decl.status === 'reachable') reachedFiles.add(decl.location.file);
+  }
+  const unreachedFiles = [...analyzed].filter((file) => !reachedFiles.has(file)).sort();
   return {
     snapshotId: inventory.snapshotId,
     entries,
@@ -187,6 +196,7 @@ export function reachability(
     reached: [...paths].map(([id, via]) => ({ id, via })),
     declarations,
     ...(indirectlyReferenced.length ? { indirectlyReferenced } : {}),
+    ...(unreachedFiles.length ? { unreachedFiles } : {}),
     limitations: [
       'Paths follow resolved direct calls, construction and source module edges. Conditional code can contribute a path.',
       'Callbacks, external API consumers, framework dispatch, class initialization and computed imports can hide paths.',

@@ -578,6 +578,12 @@
             "$ref": "#/definitions/indirectReference"
           }
         },
+        "unreachedFiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "limitations": {
           "type": "array",
           "items": {
