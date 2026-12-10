@@ -25,6 +25,9 @@
     },
     {
       "$ref": "#/definitions/cyclesReport"
+    },
+    {
+      "$ref": "#/definitions/boundaryReport"
     }
   ],
   "definitions": {
@@ -1147,6 +1150,77 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/moduleCycle"
+          }
+        }
+      }
+    },
+    "boundaryViolation": {
+      "type": "object",
+      "required": ["rule", "kind", "from", "to", "location", "message"],
+      "properties": {
+        "rule": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["forbidden-import", "cycle"]
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "specifier": {
+          "type": "string"
+        },
+        "moduleKind": {
+          "enum": ["import", "export", "dynamic-import", "require"]
+        },
+        "location": {
+          "$ref": "#/definitions/location"
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "boundaryReport": {
+      "type": "object",
+      "required": ["schemaVersion", "kind", "snapshotId", "completeness", "diagnostics", "rulesChecked", "violations"],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "boundary-report"
+        },
+        "snapshotId": {
+          "type": "string"
+        },
+        "completeness": {
+          "enum": ["complete", "partial"]
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/diagnostic"
+          }
+        },
+        "rulesChecked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/boundaryViolation"
           }
         }
       }

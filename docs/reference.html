@@ -101,6 +101,18 @@
             <code>--changed-since</code>, or <code>--diff</code>. Library callers can use
             <code>moduleCycles(inventory, { includeTypeOnly? })</code>.
           </dd>
+          <dt><code>--check-boundaries</code></dt>
+          <dd>
+            Validate declarative module import rules and optional cycle prohibitions configured under
+            <code>boundaries</code> in <code>code-inventory.json</code> or <code>--config</code>. Supports
+            <code>summary</code>, <code>markdown</code>, and <code>json</code> (<code>schemaVersion</code> 1,
+            <code>kind: 'boundary-report'</code>) output, works with <code>--from</code> + <code>--config</code>, and
+            sets exit code 2 when combined with <code>--strict</code> and violations exist (or the scan is partial).
+            Cannot be combined with entry options, <code>--include-reads</code>, <code>--symbol</code>,
+            <code>--path</code>, <code>--callers</code>, <code>--callees</code>, <code>--depth</code>,
+            <code>--cycles</code>, <code>--changed-since</code>, or <code>--diff</code>. Library callers can use
+            <code>checkBoundaries(inventory, config)</code>.
+          </dd>
           <dt><code>--project config</code></dt>
           <dd>
             Select a config relative to the scan root and follow its transitive project references. Repeat to select
@@ -342,7 +354,18 @@
             the snapshot <code>partial</code> with a <code>typecheck-skipped</code> diagnostic.
           </dd>
           <dt><code>strict</code> (<code>boolean</code>)</dt>
-          <dd>Exit with code 2 on partial scans when enabled in either config or CLI (<code>--strict</code>).</dd>
+          <dd>
+            Exit with code 2 on partial scans (or boundary violations with <code>--check-boundaries</code>) when enabled
+            in either config or CLI (<code>--strict</code>).
+          </dd>
+          <dt><code>boundaries</code> (<code>{ rules?, noCycles?, includeTypeOnlyCycles? }</code>)</dt>
+          <dd>
+            Declarative architecture rules checked by <code>--check-boundaries</code> and the
+            <code>check_boundaries</code> MCP tool. Each rule specifies <code>name</code>, root-relative
+            <code>from</code> and <code>disallow</code> glob arrays, and optional <code>allowTypeOnly</code> and
+            <code>message</code>. Set <code>noCycles: true</code> to also report module dependency cycles as violations
+            (with optional <code>includeTypeOnlyCycles: true</code>).
+          </dd>
         </dl>
         <h2 id="mcp">MCP server</h2>
         <pre><code>code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]</code></pre>
@@ -420,6 +443,11 @@
             Detects strongly connected module dependency cycles among analyzed files, with optional
             <code>includeTypeOnly</code> (boolean, default <code>false</code>).
           </dd>
+          <dt><code>check_boundaries</code></dt>
+          <dd>
+            Checks module import boundary rules and optional <code>noCycles</code> using inline arguments or
+            <code>boundaries</code> from <code>code-inventory.json</code>.
+          </dd>
         </dl>
         <h2 id="exit-codes">Exit codes</h2>
         <dl>
@@ -433,10 +461,11 @@
             An invalid option, failed query, or read or write error sends an explanation to stderr. Stop before
             consuming output. In particular, an existing <code>--output</code> file may be from an earlier run.
           </dd>
-          <dt><code>2</code> · Strict scan produced a partial report</dt>
+          <dt><code>2</code> · Strict check failed (partial scan or boundary violations)</dt>
           <dd>
-            Read the report from stdout or the new file named by <code>--output</code>. Inspect its diagnostics before
-            using the results. A complete scan with <code>--strict</code> exits with 0.
+            Read the report from stdout or the new file named by <code>--output</code>. Inspect its diagnostics or
+            boundary violations before using the results. A complete scan with no violations under
+            <code>--strict</code> exits with 0.
           </dd>
         </dl>
         <h2 id="projects">Project selection</h2>
@@ -545,9 +574,9 @@
         <h2>Consuming the 0.x API</h2>
         <p>
           The package root exports scan, loadConfig, createMcpServer, usages, findings, callers, callees, moduleCycles,
-          reachability, packageEntries, entryPath, and diffInventories. scan reads a directory synchronously.
-          loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig from
-          explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
+          checkBoundaries, reachability, packageEntries, entryPath, and diffInventories. scan reads a directory
+          synchronously. loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig
+          from explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
           (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with
           handleMessage(rawLine) and in-memory snapshot caching. The other queries operate on its inventory or
           reachability report, except packageEntries(directory, inventory), which also reads the matching manifest and
@@ -562,9 +591,9 @@
           result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest path, including
           the selected file or invocation root and target, or null for an unreached ID. Select the ID with usages. Each
           non-root node carries the edge kind and source location. summary, usageText, callGraphText, cyclesText,
-          cyclesMarkdown, diffText, markdown, changeImpactMarkdown(report, inventory), diffMarkdown(diff),
-          moduleGraphMermaid, moduleGraphDot, callGraphMermaid, callGraphDot, reachabilityMermaid, and reachabilityDot
-          render display text and diagrams.
+          cyclesMarkdown, boundariesText, boundariesMarkdown, diffText, markdown, changeImpactMarkdown(report,
+          inventory), diffMarkdown(diff), moduleGraphMermaid, moduleGraphDot, callGraphMermaid, callGraphDot,
+          reachabilityMermaid, and reachabilityDot render display text and diagrams.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>
@@ -631,6 +660,13 @@
             <code>cycles[]</code> for strongly connected components, each with sorted <code>files</code>, one shortest
             closed <code>path</code>, and internal <code>edges</code> (<code>from</code>, <code>to</code>,
             <code>kind</code>, <code>specifier</code>, and <code>location</code>).
+          </dd>
+          <dt>Boundary report</dt>
+          <dd>
+            Require <code>schemaVersion === 1</code> and <code>kind === 'boundary-report'</code>. Read
+            <code>rulesChecked</code> and <code>violations[]</code> (each with <code>rule</code>, <code>kind</code>
+            <code>'forbidden-import'</code> or <code>'cycle'</code>, <code>from</code>, <code>to</code>,
+            <code>location</code>, and <code>message</code>).
           </dd>
         </dl>
         <p>

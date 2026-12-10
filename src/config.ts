@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { BoundariesConfig, BoundaryRule } from './boundaries.ts';
 
 export interface ProjectConfig {
   projects?: string[];
@@ -20,6 +21,7 @@ export interface ProjectConfig {
   nextApp?: boolean;
   skipTypecheck?: boolean;
   strict?: boolean;
+  boundaries?: BoundariesConfig;
 }
 
 const STRING_ARRAY_KEYS = ['projects', 'exclude', 'entries', 'entryGlobs', 'entrySymbols'] as const;
@@ -49,6 +51,74 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function validateBoundaries(value: unknown, filePath: string): BoundariesConfig {
+  if (!isRecord(value)) {
+    throw new Error(`Invalid config option "boundaries" in ${filePath}: expected an object.`);
+  }
+  const boundaries: BoundariesConfig = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === 'noCycles' || key === 'includeTypeOnlyCycles') {
+      if (typeof entry !== 'boolean') {
+        throw new Error(`Invalid config option "boundaries.${key}" in ${filePath}: expected a boolean.`);
+      }
+      boundaries[key] = entry;
+      continue;
+    }
+    if (key === 'rules') {
+      if (!Array.isArray(entry)) {
+        throw new Error(`Invalid config option "boundaries.rules" in ${filePath}: expected an array.`);
+      }
+      const rules: BoundaryRule[] = [];
+      for (let i = 0; i < entry.length; i++) {
+        const rawRule = entry[i];
+        if (!isRecord(rawRule)) {
+          throw new Error(`Invalid config option "boundaries.rules[${i}]" in ${filePath}: expected an object.`);
+        }
+        const allowedKeys = new Set(['name', 'from', 'disallow', 'allowTypeOnly', 'message']);
+        for (const ruleKey of Object.keys(rawRule)) {
+          if (!allowedKeys.has(ruleKey)) {
+            throw new Error(`Unknown boundaries rule option "${ruleKey}" in ${filePath}.`);
+          }
+        }
+        if (typeof rawRule.name !== 'string' || !rawRule.name.trim()) {
+          throw new Error(
+            `Invalid config option "boundaries.rules[${i}].name" in ${filePath}: expected a non-empty string.`,
+          );
+        }
+        if (!isStringArray(rawRule.from) || !rawRule.from.length) {
+          throw new Error(
+            `Invalid config option "boundaries.rules[${i}].from" in ${filePath}: expected a non-empty array of strings.`,
+          );
+        }
+        if (!isStringArray(rawRule.disallow) || !rawRule.disallow.length) {
+          throw new Error(
+            `Invalid config option "boundaries.rules[${i}].disallow" in ${filePath}: expected a non-empty array of strings.`,
+          );
+        }
+        if (rawRule.allowTypeOnly !== undefined && typeof rawRule.allowTypeOnly !== 'boolean') {
+          throw new Error(
+            `Invalid config option "boundaries.rules[${i}].allowTypeOnly" in ${filePath}: expected a boolean.`,
+          );
+        }
+        if (rawRule.message !== undefined && typeof rawRule.message !== 'string') {
+          throw new Error(`Invalid config option "boundaries.rules[${i}].message" in ${filePath}: expected a string.`);
+        }
+        rules.push({
+          name: rawRule.name,
+          from: [...rawRule.from],
+          disallow: [...rawRule.disallow],
+          ...(rawRule.allowTypeOnly !== undefined ? { allowTypeOnly: rawRule.allowTypeOnly } : {}),
+          ...(rawRule.message !== undefined ? { message: rawRule.message } : {}),
+        });
+      }
+      boundaries.rules = rules;
+      continue;
+    }
+    throw new Error(`Unknown boundaries option "${key}" in ${filePath}.`);
+  }
+  return boundaries;
 }
 
 function validateConfig(data: unknown, filePath: string): ProjectConfig {
@@ -92,6 +162,10 @@ function validateConfig(data: unknown, filePath: string): ProjectConfig {
         scopes[scopeKey as ScopeKey] = [...scopeValue];
       }
       config.scopes = scopes;
+      continue;
+    }
+    if (key === 'boundaries') {
+      config.boundaries = validateBoundaries(value, filePath);
       continue;
     }
     throw new Error(`Unknown config option "${key}" in ${filePath}.`);

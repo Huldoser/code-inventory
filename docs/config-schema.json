@@ -86,7 +86,58 @@
     },
     "strict": {
       "type": "boolean",
-      "description": "Exit with code 2 when a scan produces a partial report."
+      "description": "Exit with code 2 when a scan produces a partial report (or boundary violations with --check-boundaries)."
+    },
+    "boundaries": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Declarative module import boundary rules checked by --check-boundaries.",
+      "properties": {
+        "noCycles": {
+          "type": "boolean",
+          "description": "Report module dependency cycles as boundary violations."
+        },
+        "includeTypeOnlyCycles": {
+          "type": "boolean",
+          "description": "Include explicit type-only module edges when checking noCycles."
+        },
+        "rules": {
+          "type": "array",
+          "description": "Forbidden import rules matched against root-relative file globs.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "from", "disallow"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Short identifier for the boundary rule."
+              },
+              "from": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string" },
+                "description": "Root-relative globs matching importing source files."
+              },
+              "disallow": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string" },
+                "description": "Root-relative globs matching disallowed target files."
+              },
+              "allowTypeOnly": {
+                "type": "boolean",
+                "description": "Permit explicit type-only imports and re-exports across this boundary."
+              },
+              "message": {
+                "type": "string",
+                "description": "Optional custom explanation shown for violations of this rule."
+              }
+            }
+          }
+        }
+      }
     }
   }
 }
