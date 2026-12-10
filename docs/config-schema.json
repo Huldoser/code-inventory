@@ -80,6 +80,10 @@
       "type": "boolean",
       "description": "Select Next.js App Router convention files and directly resolved callable framework exports."
     },
+    "skipTypecheck": {
+      "type": "boolean",
+      "description": "Skip TypeScript semantic type checking for faster scans; marks the report partial with a typecheck-skipped diagnostic."
+    },
     "strict": {
       "type": "boolean",
       "description": "Exit with code 2 when a scan produces a partial report."

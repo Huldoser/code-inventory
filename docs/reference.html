@@ -58,8 +58,8 @@
             directory, matching <code>--from</code>, <code>--diff</code>, and <code>--output</code>) instead of
             auto-discovering <code>code-inventory.json</code> in the scan root. The file must exist and pass strict JSON
             validation. Cannot be combined with <code>--no-config</code>, and when combined with <code>--from</code> it
-            must not include scan-only keys (<code>projects</code>, <code>exclude</code>, <code>scopes</code>). See
-            <a href="#config">project configuration</a>.
+            must not include scan-only keys (<code>projects</code>, <code>exclude</code>, <code>scopes</code>,
+            <code>skipTypecheck</code>). See <a href="#config">project configuration</a>.
           </dd>
           <dt><code>--no-config</code></dt>
           <dd>
@@ -73,10 +73,10 @@
             <code>--path</code>, <code>--changed-since</code>, <code>--diff</code>, summary, Markdown, JSON, and
             <code>--strict</code>) without rescanning source files. Cannot be combined with scan-time options
             (<code>--project</code>, <code>--exclude</code>, <code>--test</code>, <code>--tooling</code>,
-            <code>--production</code>) or scan-only keys in <code>--config</code>. Does not auto-discover
-            <code>code-inventory.json</code> so snapshot queries stay self-contained. When used without
-            <code>--package-entries</code>, <code>--workspace-entries</code>, or <code>--changed-since</code>, the
-            workspace directory is not read.
+            <code>--production</code>, <code>--skip-typecheck</code>) or scan-only keys in <code>--config</code>. Does
+            not auto-discover <code>code-inventory.json</code> so snapshot queries stay self-contained. When used
+            without <code>--package-entries</code>, <code>--workspace-entries</code>, or <code>--changed-since</code>,
+            the workspace directory is not read.
           </dd>
           <dt><code>--diff before-inventory-json</code></dt>
           <dd>
@@ -101,6 +101,15 @@
           <dd>
             Override scope by slash-separated path relative to the root. Each is repeatable. Test takes precedence over
             tooling, then production, then the default path conventions.
+          </dd>
+          <dt><code>--skip-typecheck</code></dt>
+          <dd>
+            Skip TypeScript’s <code>getSemanticDiagnostics()</code> pass for faster call-graph and impact scans on large
+            repositories. Declarations, references, module edges, and syntactic/options diagnostics are still collected,
+            and the snapshot is explicitly marked <code>completeness: 'partial'</code> with a
+            <code>typecheck-skipped</code> diagnostic so callers and <code>--strict</code> know type errors were
+            omitted. Cannot be combined with <code>--from</code>. Library callers can pass
+            <code>scan(root, { skipTypecheck: true })</code>.
           </dd>
           <dt><code>--symbol name-or-id</code></dt>
           <dd>Query one declaration by exact unique name or snapshot ID. Supports summary and JSON.</dd>
@@ -302,11 +311,16 @@
             Default entry traversal flags. Ignored for standalone non-entry queries; otherwise enabled when set in
             either config or CLI (with config <code>entryExports</code> applying when file entries are selected).
           </dd>
+          <dt><code>skipTypecheck</code> (<code>boolean</code>)</dt>
+          <dd>
+            Skip semantic type checking when enabled in either config or CLI (<code>--skip-typecheck</code>), marking
+            the snapshot <code>partial</code> with a <code>typecheck-skipped</code> diagnostic.
+          </dd>
           <dt><code>strict</code> (<code>boolean</code>)</dt>
           <dd>Exit with code 2 on partial scans when enabled in either config or CLI (<code>--strict</code>).</dd>
         </dl>
         <h2 id="mcp">MCP server</h2>
-        <pre><code>code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob]</code></pre>
+        <pre><code>code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]</code></pre>
         <p>
           Starts a read-only Model Context Protocol (MCP) server over stdio using newline-delimited JSON-RPC 2.0 with no
           extra dependencies. The server never writes non-JSON output to stdout and never executes code from the scanned
@@ -424,7 +438,8 @@
           <code>fixtures</code> as directory names, and <code>.test</code> or <code>.spec</code> files, receive test
           scope. The scanner labels <code>scripts</code>, <code>tools</code>, and <code>*.config.*</code> as tooling.
           Other files default to production. The equivalent library options are
-          <code>scan(root, { projects, exclude, scopes })</code>, where each scope maps to an array of globs.
+          <code>scan(root, { projects, exclude, scopes, skipTypecheck })</code>, where each scope maps to an array of
+          globs.
         </p>
         <h2 id="counts">Counts and findings</h2>
         <p>
@@ -590,10 +605,12 @@
           report and use its generating release until you migrate.
         </p>
         <p>
-          TS-prefixed codes are compiler diagnostics. unresolved-module and dynamic-module identify missing module
-          edges. unresolved-call, mutable-binding and accessor-dispatch identify uncertainty about invocation targets.
-          Inspect the diagnostic location alongside the usage or path. Scope is snapshot-wide, so a partial scan can
-          still contain individually verifiable calls. The inventory summary groups diagnostics by code.
+          TS-prefixed codes are compiler diagnostics. <code>typecheck-skipped</code> indicates that
+          <code>--skip-typecheck</code> omitted semantic type checking. unresolved-module and dynamic-module identify
+          missing module edges. unresolved-call, mutable-binding and accessor-dispatch identify uncertainty about
+          invocation targets. Inspect the diagnostic location alongside the usage or path. Scope is snapshot-wide, so a
+          partial scan can still contain individually verifiable calls. The inventory summary groups diagnostics by
+          code.
         </p>
         <h2 id="boundaries">Analysis limits</h2>
         <p>

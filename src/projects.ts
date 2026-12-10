@@ -9,6 +9,7 @@ export interface ScanOptions {
   projects?: readonly string[];
   exclude?: readonly string[];
   scopes?: Partial<Record<Scope, readonly string[]>>;
+  skipTypecheck?: boolean;
 }
 
 export interface Project {

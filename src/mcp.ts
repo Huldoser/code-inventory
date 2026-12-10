@@ -363,6 +363,8 @@ function optionalLimit(args: Record<string, unknown>): number {
 }
 
 function mergeScanOptions(config: ProjectConfig | null, overrides?: ScanOptions): ScanOptions {
+  const skipTypecheck =
+    overrides?.skipTypecheck !== undefined ? overrides.skipTypecheck : Boolean(config?.skipTypecheck);
   return {
     projects: overrides?.projects !== undefined ? [...overrides.projects] : [...(config?.projects ?? [])],
     exclude: [...(config?.exclude ?? []), ...(overrides?.exclude ?? [])],
@@ -371,6 +373,7 @@ function mergeScanOptions(config: ProjectConfig | null, overrides?: ScanOptions)
       tooling: [...(config?.scopes?.tooling ?? []), ...(overrides?.scopes?.tooling ?? [])],
       production: [...(config?.scopes?.production ?? []), ...(overrides?.scopes?.production ?? [])],
     },
+    ...(skipTypecheck ? { skipTypecheck: true } : {}),
   };
 }
 

@@ -68,9 +68,17 @@ export function scan(rootDirectory: string, settings: ScanOptions = {}): Invento
     limitations,
   };
 
+  const skipTypecheck = Boolean(settings.skipTypecheck);
   for (const diagnostic of projects.diagnostics) addCompilerDiagnostic(diagnostic);
   for (const project of projects.ordered)
-    analyze(project, { root, owners, eligible, analyzed, rules, inventory, addCompilerDiagnostic });
+    analyze(project, { root, owners, eligible, analyzed, rules, skipTypecheck, inventory, addCompilerDiagnostic });
+  if (skipTypecheck) {
+    diagnostics.push({
+      code: 'typecheck-skipped',
+      message: 'Semantic type checking was skipped (--skip-typecheck); compiler type diagnostics are omitted.',
+      location: null,
+    });
+  }
   const byId = new Map(symbols.map((symbol) => [symbol.id, symbol]));
   for (const entry of inventory.exports) {
     if (entry.targetId) byId.get(entry.targetId)?.exportedAs.push(entry.file + '#' + entry.name);
@@ -126,13 +134,14 @@ interface AnalysisContext {
   eligible: Set<string>;
   analyzed: Set<string>;
   rules: ReturnType<typeof fileRules>;
+  skipTypecheck: boolean;
   inventory: Inventory;
   addCompilerDiagnostic(diagnostic: ts.Diagnostic): void;
 }
 
 function analyze(
   project: Project,
-  { root, owners, eligible, analyzed, rules, inventory, addCompilerDiagnostic }: AnalysisContext,
+  { root, owners, eligible, analyzed, rules, skipTypecheck, inventory, addCompilerDiagnostic }: AnalysisContext,
 ): void {
   const { symbols, diagnostics } = inventory;
   const rootNames = [...(project.path ? project.files : eligible)].filter(
@@ -209,11 +218,12 @@ function analyze(
     visit(source, null);
   }
   // Keep the project's declared types authoritative for compiler diagnostics.
-  const diagnosticProgram = resolvedJavaScript ? ts.createProgram({ ...programOptions, host }) : program;
+  const diagnosticProgram =
+    !skipTypecheck && resolvedJavaScript ? ts.createProgram({ ...programOptions, host }) : program;
   for (const diagnostic of [
     ...diagnosticProgram.getSyntacticDiagnostics(),
     ...diagnosticProgram.getOptionsDiagnostics(),
-    ...diagnosticProgram.getSemanticDiagnostics(),
+    ...(skipTypecheck ? [] : diagnosticProgram.getSemanticDiagnostics()),
   ]) {
     if (!diagnostic.file || owners.get(diagnostic.file.fileName) === project) addCompilerDiagnostic(diagnostic);
   }
