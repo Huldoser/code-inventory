@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "snapshotId": "f3558e00d66f4161787da47581e23bb960fb11643913bb5033e1e8b4f605354f",
+  "completeness": "complete",
+  "diagnostics": [],
+  "usage": {
+    "symbol": {
+      "id": "definitions.ts:0:function",
+      "name": "normalize",
+      "kind": "function",
+      "location": {
+        "file": "definitions.ts",
+        "start": 0,
+        "end": 75,
+        "line": 1,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "barrel.ts#clean",
+        "definitions.ts#normalize"
+      ]
+    },
+    "references": [
+      {
+        "targetId": "definitions.ts:0:function",
+        "kind": "import",
+        "location": {
+          "file": "app.ts",
+          "start": 9,
+          "end": 14,
+          "line": 1,
+          "column": 10
+        },
+        "callerId": null,
+        "scope": "production"
+      },
+      {
+        "targetId": "definitions.ts:0:function",
+        "kind": "call",
+        "location": {
+          "file": "app.ts",
+          "start": 156,
+          "end": 161,
+          "line": 6,
+          "column": 3
+        },
+        "callerId": "app.ts:130:function",
+        "scope": "production"
+      },
+      {
+        "targetId": "definitions.ts:0:function",
+        "kind": "read",
+        "location": {
+          "file": "app.ts",
+          "start": 190,
+          "end": 195,
+          "line": 7,
+          "column": 17
+        },
+        "callerId": "app.ts:130:function",
+        "scope": "production"
+      },
+      {
+        "targetId": "definitions.ts:0:function",
+        "kind": "call",
+        "location": {
+          "file": "app.ts",
+          "start": 199,
+          "end": 204,
+          "line": 8,
+          "column": 3
+        },
+        "callerId": "app.ts:130:function",
+        "scope": "production"
+      },
+      {
+        "targetId": "definitions.ts:0:function",
+        "kind": "read",
+        "location": {
+          "file": "app.ts",
+          "start": 236,
+          "end": 241,
+          "line": 9,
+          "column": 19
+        },
+        "callerId": "app.ts:130:function",
+        "scope": "production"
+      },
+      {
+        "targetId": "definitions.ts:0:function",
+        "kind": "reexport",
+        "location": {
+          "file": "barrel.ts",
+          "start": 22,
+          "end": 27,
+          "line": 1,
+          "column": 23
+        },
+        "callerId": null,
+        "scope": "production"
+      },
+      {
+        "targetId": "definitions.ts:0:function",
+        "kind": "call",
+        "location": {
+          "file": "definitions.ts",
+          "start": 244,
+          "end": 253,
+          "line": 15,
+          "column": 12
+        },
+        "callerId": "definitions.ts:201:method",
+        "scope": "production"
+      },
+      {
+        "targetId": "definitions.ts:0:function",
+        "kind": "import",
+        "location": {
+          "file": "spec.test.ts",
+          "start": 9,
+          "end": 18,
+          "line": 1,
+          "column": 10
+        },
+        "callerId": null,
+        "scope": "test"
+      },
+      {
+        "targetId": "definitions.ts:0:function",
+        "kind": "call",
+        "location": {
+          "file": "spec.test.ts",
+          "start": 90,
+          "end": 99,
+          "line": 4,
+          "column": 3
+        },
+        "callerId": "spec.test.ts:44:function",
+        "scope": "test"
+      }
+    ],
+    "counts": {
+      "references": 9,
+      "directCallSites": 4,
+      "constructorSites": 0,
+      "distinctCallers": 3,
+      "production": 7,
+      "test": 2,
+      "tooling": 0
+    }
+  }
+}

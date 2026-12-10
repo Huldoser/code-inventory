@@ -27,6 +27,7 @@ const SYMBOL_KINDS = new Set<SymbolKind>([
   'type',
   'enum',
   'variable',
+  'namespace',
 ]);
 const SCOPES = new Set<Scope>(['production', 'test', 'tooling']);
 const FINDING_KINDS = new Set<Finding['kind']>(['no-references-found', 'exported-without-local-usage']);
@@ -135,7 +136,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'list_symbols',
     description:
-      'List and filter analyzed declarations (functions, methods, classes, types, interfaces, enums, and exported variables).',
+      'List and filter analyzed declarations (functions, methods, classes, types, interfaces, enums, namespaces, and exported variables).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -146,7 +147,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         kind: {
           type: 'string',
-          enum: ['function', 'method', 'constructor', 'class', 'interface', 'type', 'enum', 'variable'],
+          enum: ['function', 'method', 'constructor', 'class', 'interface', 'type', 'enum', 'variable', 'namespace'],
           description: 'Exact declaration kind filter.',
         },
         file: {

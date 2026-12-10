@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "kind": "module-cycles",
+  "snapshotId": "f3558e00d66f4161787da47581e23bb960fb11643913bb5033e1e8b4f605354f",
+  "completeness": "complete",
+  "diagnostics": [],
+  "cycles": []
+}

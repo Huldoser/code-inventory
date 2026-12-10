@@ -1,0 +1,542 @@
+{
+  "schemaVersion": 1,
+  "analyzer": {
+    "name": "code-inventory",
+    "version": "0.8.0",
+    "compilerVersion": "6.0.3"
+  },
+  "snapshotId": "f3558e00d66f4161787da47581e23bb960fb11643913bb5033e1e8b4f605354f",
+  "config": {
+    "path": "tsconfig.json",
+    "hash": "70e8f088392b1dd96cd3b1a2f096a8ec1ef62c4c0b81dc751fd5b88f6ea261b4",
+    "entries": [
+      "tsconfig.json"
+    ],
+    "projects": [
+      "tsconfig.json"
+    ],
+    "inputs": [
+      {
+        "path": "tsconfig.json",
+        "hash": "70e8f088392b1dd96cd3b1a2f096a8ec1ef62c4c0b81dc751fd5b88f6ea261b4"
+      }
+    ]
+  },
+  "completeness": "complete",
+  "files": [
+    {
+      "path": "app.ts",
+      "hash": "c79802bc5514e32cbc40891c2cc6065d1aef4f60bc004e57e55fc47b8808f1b4",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "barrel.ts",
+      "hash": "2302764020d9fa0066bce1de7900f291880bc9066e4b29cd28201eb0f0213e27",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "definitions.ts",
+      "hash": "68746005e19061da653fbe71cfc1c8f0a86b3a8986a37fc0e99b615ba605dfab",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "spec.test.ts",
+      "hash": "675c3ef1261b8403a3ab1384b9efa61a8a8fcc2b500716d80758c7e88e3169d6",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    }
+  ],
+  "symbols": [
+    {
+      "id": "app.ts:130:function",
+      "name": "main",
+      "kind": "function",
+      "location": {
+        "file": "app.ts",
+        "start": 130,
+        "end": 334,
+        "line": 5,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": []
+    },
+    {
+      "id": "app.ts:336:function",
+      "name": "shadow",
+      "kind": "function",
+      "location": {
+        "file": "app.ts",
+        "start": 336,
+        "end": 454,
+        "line": 14,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": []
+    },
+    {
+      "id": "app.ts:366:function",
+      "name": "clean",
+      "kind": "function",
+      "location": {
+        "file": "app.ts",
+        "start": 366,
+        "end": 427,
+        "line": 15,
+        "column": 3
+      },
+      "containerId": "app.ts:336:function",
+      "scope": "production",
+      "exportedAs": []
+    },
+    {
+      "id": "definitions.ts:0:function",
+      "name": "normalize",
+      "kind": "function",
+      "location": {
+        "file": "definitions.ts",
+        "start": 0,
+        "end": 75,
+        "line": 1,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "barrel.ts#clean",
+        "definitions.ts#normalize"
+      ]
+    },
+    {
+      "id": "definitions.ts:131:function",
+      "name": "unused",
+      "kind": "function",
+      "location": {
+        "file": "definitions.ts",
+        "start": 131,
+        "end": 172,
+        "line": 9,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": []
+    },
+    {
+      "id": "definitions.ts:174:class",
+      "name": "Formatter",
+      "kind": "class",
+      "location": {
+        "file": "definitions.ts",
+        "start": 174,
+        "end": 267,
+        "line": 13,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "definitions.ts#Formatter"
+      ]
+    },
+    {
+      "id": "definitions.ts:201:method",
+      "name": "format",
+      "kind": "method",
+      "location": {
+        "file": "definitions.ts",
+        "start": 201,
+        "end": 265,
+        "line": 14,
+        "column": 3
+      },
+      "containerId": "definitions.ts:174:class",
+      "scope": "production",
+      "exportedAs": []
+    },
+    {
+      "id": "definitions.ts:269:type",
+      "name": "FormatOptions",
+      "kind": "type",
+      "location": {
+        "file": "definitions.ts",
+        "start": 269,
+        "end": 316,
+        "line": 19,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "definitions.ts#FormatOptions"
+      ]
+    },
+    {
+      "id": "definitions.ts:77:function",
+      "name": "publicOnly",
+      "kind": "function",
+      "location": {
+        "file": "definitions.ts",
+        "start": 77,
+        "end": 129,
+        "line": 5,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "definitions.ts#publicOnly"
+      ]
+    },
+    {
+      "id": "spec.test.ts:44:function",
+      "name": "normalizationTest",
+      "kind": "function",
+      "location": {
+        "file": "spec.test.ts",
+        "start": 44,
+        "end": 112,
+        "line": 3,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "test",
+      "exportedAs": [
+        "spec.test.ts#normalizationTest"
+      ]
+    }
+  ],
+  "references": [
+    {
+      "targetId": "definitions.ts:0:function",
+      "kind": "import",
+      "location": {
+        "file": "app.ts",
+        "start": 9,
+        "end": 14,
+        "line": 1,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:174:class",
+      "kind": "import",
+      "location": {
+        "file": "app.ts",
+        "start": 43,
+        "end": 52,
+        "line": 2,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:269:type",
+      "kind": "import",
+      "location": {
+        "file": "app.ts",
+        "start": 91,
+        "end": 104,
+        "line": 3,
+        "column": 15
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:0:function",
+      "kind": "call",
+      "location": {
+        "file": "app.ts",
+        "start": 156,
+        "end": 161,
+        "line": 6,
+        "column": 3
+      },
+      "callerId": "app.ts:130:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:0:function",
+      "kind": "read",
+      "location": {
+        "file": "app.ts",
+        "start": 190,
+        "end": 195,
+        "line": 7,
+        "column": 17
+      },
+      "callerId": "app.ts:130:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:0:function",
+      "kind": "call",
+      "location": {
+        "file": "app.ts",
+        "start": 199,
+        "end": 204,
+        "line": 8,
+        "column": 3
+      },
+      "callerId": "app.ts:130:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:0:function",
+      "kind": "read",
+      "location": {
+        "file": "app.ts",
+        "start": 236,
+        "end": 241,
+        "line": 9,
+        "column": 19
+      },
+      "callerId": "app.ts:130:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:201:method",
+      "kind": "call",
+      "location": {
+        "file": "app.ts",
+        "start": 246,
+        "end": 268,
+        "line": 10,
+        "column": 3
+      },
+      "callerId": "app.ts:130:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:174:class",
+      "kind": "construct",
+      "location": {
+        "file": "app.ts",
+        "start": 250,
+        "end": 259,
+        "line": 10,
+        "column": 7
+      },
+      "callerId": "app.ts:130:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:269:type",
+      "kind": "type",
+      "location": {
+        "file": "app.ts",
+        "start": 299,
+        "end": 312,
+        "line": 11,
+        "column": 18
+      },
+      "callerId": "app.ts:130:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "app.ts:366:function",
+      "kind": "call",
+      "location": {
+        "file": "app.ts",
+        "start": 437,
+        "end": 442,
+        "line": 18,
+        "column": 10
+      },
+      "callerId": "app.ts:336:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "app.ts:130:function",
+      "kind": "call",
+      "location": {
+        "file": "app.ts",
+        "start": 456,
+        "end": 460,
+        "line": 21,
+        "column": 1
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:0:function",
+      "kind": "reexport",
+      "location": {
+        "file": "barrel.ts",
+        "start": 22,
+        "end": 27,
+        "line": 1,
+        "column": 23
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:0:function",
+      "kind": "call",
+      "location": {
+        "file": "definitions.ts",
+        "start": 244,
+        "end": 253,
+        "line": 15,
+        "column": 12
+      },
+      "callerId": "definitions.ts:201:method",
+      "scope": "production"
+    },
+    {
+      "targetId": "definitions.ts:0:function",
+      "kind": "import",
+      "location": {
+        "file": "spec.test.ts",
+        "start": 9,
+        "end": 18,
+        "line": 1,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "test"
+    },
+    {
+      "targetId": "definitions.ts:0:function",
+      "kind": "call",
+      "location": {
+        "file": "spec.test.ts",
+        "start": 90,
+        "end": 99,
+        "line": 4,
+        "column": 3
+      },
+      "callerId": "spec.test.ts:44:function",
+      "scope": "test"
+    }
+  ],
+  "modules": [
+    {
+      "callerId": null,
+      "specifier": "./barrel",
+      "kind": "import",
+      "location": {
+        "file": "app.ts",
+        "start": 22,
+        "end": 32,
+        "line": 1,
+        "column": 23
+      },
+      "typeOnly": false,
+      "resolvedFile": "barrel.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "./definitions",
+      "kind": "import",
+      "location": {
+        "file": "app.ts",
+        "start": 60,
+        "end": 75,
+        "line": 2,
+        "column": 27
+      },
+      "typeOnly": false,
+      "resolvedFile": "definitions.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "./definitions",
+      "kind": "import",
+      "location": {
+        "file": "app.ts",
+        "start": 112,
+        "end": 127,
+        "line": 3,
+        "column": 36
+      },
+      "typeOnly": true,
+      "resolvedFile": "definitions.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "./definitions",
+      "kind": "export",
+      "location": {
+        "file": "barrel.ts",
+        "start": 35,
+        "end": 50,
+        "line": 1,
+        "column": 36
+      },
+      "typeOnly": false,
+      "resolvedFile": "definitions.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "./definitions",
+      "kind": "import",
+      "location": {
+        "file": "spec.test.ts",
+        "start": 26,
+        "end": 41,
+        "line": 1,
+        "column": 27
+      },
+      "typeOnly": false,
+      "resolvedFile": "definitions.ts"
+    }
+  ],
+  "exports": [
+    {
+      "file": "barrel.ts",
+      "name": "clean",
+      "targetId": "definitions.ts:0:function"
+    },
+    {
+      "file": "definitions.ts",
+      "name": "FormatOptions",
+      "targetId": "definitions.ts:269:type"
+    },
+    {
+      "file": "definitions.ts",
+      "name": "Formatter",
+      "targetId": "definitions.ts:174:class"
+    },
+    {
+      "file": "definitions.ts",
+      "name": "normalize",
+      "targetId": "definitions.ts:0:function"
+    },
+    {
+      "file": "definitions.ts",
+      "name": "publicOnly",
+      "targetId": "definitions.ts:77:function"
+    },
+    {
+      "file": "spec.test.ts",
+      "name": "normalizationTest",
+      "targetId": "spec.test.ts:44:function"
+    }
+  ],
+  "diagnostics": [],
+  "limitations": [
+    "References describe source occurrences, not execution counts or reachability.",
+    "Public exports may have consumers outside the scanned root.",
+    "Reflection, framework conventions, mutable aliases and runtime dispatch may hide usages.",
+    "Default discovery omits dependency/build directories and does not follow symlinks.",
+    "Each source file is counted in one project context; configuration-dependent alternatives may differ.",
+    "Symbol IDs are snapshot-local and may change when source locations change."
+  ]
+}

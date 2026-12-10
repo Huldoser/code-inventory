@@ -552,11 +552,11 @@
           <dt><code>symbols</code>, <code>references</code>, <code>modules</code>, <code>exports</code></dt>
           <dd>
             Describe declarations (<code>function</code>, <code>method</code>, <code>constructor</code>,
-            <code>class</code>, <code>interface</code>, <code>type</code>, <code>enum</code>, and exported non-function
-            <code>const</code> <code>variable</code> values such as schemas, config objects, contexts, and tokens) and
-            their locations, resolved occurrences, module edges, and exported names. Source bodies and the absolute root
-            path are omitted. Locations use one-based lines and columns and zero-based UTF-16 offsets with an exclusive
-            end.
+            <code>class</code>, <code>interface</code>, <code>type</code>, <code>enum</code>, <code>namespace</code>,
+            and exported non-function <code>const</code> <code>variable</code> values such as schemas, config objects,
+            contexts, and tokens) and their locations, resolved occurrences, module edges, and exported names. Source
+            bodies and the absolute root path are omitted. Locations use one-based lines and columns and zero-based
+            UTF-16 offsets with an exclusive end.
           </dd>
           <dt><code>completeness</code>, <code>diagnostics</code>, <code>limitations</code></dt>
           <dd>
@@ -626,8 +626,8 @@
             later with <code>--from</code> or the library <code>usages</code> and <code>reachability</code> functions.
             Use <code>analyzer.version</code> and <code>analyzer.compilerVersion</code> to identify the producer.
             <code>symbols[].kind</code> includes <code>variable</code> for exported non-function
-            <code>const</code> declarations; saved snapshots without <code>variable</code> symbols remain valid and
-            replayable.
+            <code>const</code> declarations and <code>namespace</code> for TypeScript <code>namespace</code>
+            declarations; saved snapshots without those kinds remain valid and replayable.
           </dd>
           <dt>Symbol query</dt>
           <dd>

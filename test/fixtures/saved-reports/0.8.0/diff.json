@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "kind": "inventory-diff",
+  "before": {
+    "snapshotId": "f3558e00d66f4161787da47581e23bb960fb11643913bb5033e1e8b4f605354f",
+    "completeness": "complete",
+    "diagnostics": 0
+  },
+  "after": {
+    "snapshotId": "f3558e00d66f4161787da47581e23bb960fb11643913bb5033e1e8b4f605354f",
+    "completeness": "complete",
+    "diagnostics": 0
+  },
+  "files": {
+    "added": [],
+    "removed": [],
+    "modified": []
+  },
+  "symbols": {
+    "added": [],
+    "removed": []
+  },
+  "exports": {
+    "added": [],
+    "removed": []
+  },
+  "findings": {
+    "added": [],
+    "removed": []
+  },
+  "diagnostics": []
+}
