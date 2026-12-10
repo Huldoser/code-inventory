@@ -22,6 +22,9 @@
     },
     {
       "$ref": "#/definitions/diffReport"
+    },
+    {
+      "$ref": "#/definitions/cyclesReport"
     }
   ],
   "definitions": {
@@ -1048,6 +1051,84 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "moduleCycleEdge": {
+      "type": "object",
+      "required": ["from", "to", "kind", "specifier", "location"],
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["import", "export", "dynamic-import", "require"]
+        },
+        "specifier": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/definitions/location"
+        }
+      }
+    },
+    "moduleCycle": {
+      "type": "object",
+      "required": ["files", "path", "edges"],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/moduleCycleEdge"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "cyclesReport": {
+      "type": "object",
+      "required": ["schemaVersion", "kind", "snapshotId", "completeness", "diagnostics", "cycles"],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "module-cycles"
+        },
+        "snapshotId": {
+          "type": "string"
+        },
+        "completeness": {
+          "enum": ["complete", "partial"]
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/diagnostic"
+          }
+        },
+        "cycles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/moduleCycle"
           }
         }
       }

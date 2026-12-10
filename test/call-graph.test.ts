@@ -377,11 +377,11 @@ describe('CLI --callers, --callees, and --depth', () => {
 
     const mdCallers = run('--from', savedBasic, '--callers', 'normalize', '--format', 'markdown');
     expect(mdCallers.status).toBe(1);
-    expect(mdCallers.stderr).toContain('--callers and --callees support summary and json formats.');
+    expect(mdCallers.stderr).toContain('--callers and --callees support summary, json, mermaid, and dot formats.');
 
     const mdCallees = run('--from', savedBasic, '--callees', targetId, '--format', 'markdown');
     expect(mdCallees.status).toBe(1);
-    expect(mdCallees.stderr).toContain('--callers and --callees support summary and json formats.');
+    expect(mdCallees.stderr).toContain('--callers and --callees support summary, json, mermaid, and dot formats.');
   });
 
   it.each([
