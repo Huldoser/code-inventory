@@ -64,7 +64,7 @@
           "type": "string"
         },
         "kind": {
-          "enum": ["class", "constructor", "function", "method", "enum", "type", "interface"]
+          "enum": ["class", "constructor", "function", "method", "enum", "type", "interface", "variable"]
         },
         "location": {
           "$ref": "#/definitions/location"

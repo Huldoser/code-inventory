@@ -16,7 +16,16 @@ import { entryPath, reachability } from './reachability.ts';
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
 const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
 
-const SYMBOL_KINDS = new Set<SymbolKind>(['function', 'method', 'constructor', 'class', 'interface', 'type', 'enum']);
+const SYMBOL_KINDS = new Set<SymbolKind>([
+  'function',
+  'method',
+  'constructor',
+  'class',
+  'interface',
+  'type',
+  'enum',
+  'variable',
+]);
 const SCOPES = new Set<Scope>(['production', 'test', 'tooling']);
 const FINDING_KINDS = new Set<Finding['kind']>(['no-references-found', 'exported-without-local-usage']);
 
@@ -123,7 +132,8 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: 'list_symbols',
-    description: 'List and filter analyzed declarations (functions, methods, classes, types, interfaces, enums).',
+    description:
+      'List and filter analyzed declarations (functions, methods, classes, types, interfaces, enums, and exported variables).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -134,7 +144,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         kind: {
           type: 'string',
-          enum: ['function', 'method', 'constructor', 'class', 'interface', 'type', 'enum'],
+          enum: ['function', 'method', 'constructor', 'class', 'interface', 'type', 'enum', 'variable'],
           description: 'Exact declaration kind filter.',
         },
         file: {

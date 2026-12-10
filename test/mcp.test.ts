@@ -447,7 +447,7 @@ describe('MCP tools', () => {
     expect(missingBase.result?.content[0]?.text).toContain('base');
 
     // Invalid option values
-    const badKind = callTool(server, 'list_symbols', { kind: 'variable' });
+    const badKind = callTool(server, 'list_symbols', { kind: 'unknown' });
     expect(badKind.result?.isError).toBe(true);
 
     const badDepth = callTool(server, 'callers', { symbol: 'dup', maxDepth: -1 });
