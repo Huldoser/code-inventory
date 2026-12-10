@@ -97,7 +97,7 @@ describe('MCP server protocol (in-process)', () => {
       result: {},
     });
 
-    // tools/list returns all 11 tools with valid JSON Schema objects.
+    // tools/list returns all 12 tools with valid JSON Schema objects.
     const listed = send(server, { jsonrpc: '2.0', id: 3, method: 'tools/list' }) as {
       result: { tools: { name: string; description: string; inputSchema: { type: string; properties?: object } }[] };
     };
@@ -114,6 +114,7 @@ describe('MCP server protocol (in-process)', () => {
       'change_impact',
       'module_cycles',
       'check_boundaries',
+      'dependency_audit',
     ]);
     for (const tool of listed.result.tools) {
       expect(tool.description.length).toBeGreaterThan(10);
@@ -518,7 +519,7 @@ describe('CLI mcp subcommand (stdio end-to-end)', () => {
       protocolVersion: '2025-03-26',
       serverInfo: { name: 'code-inventory', version: manifest.version },
     });
-    expect((messages[1]?.result.tools as unknown[]).length).toBe(11);
+    expect((messages[1]?.result.tools as unknown[]).length).toBe(12);
 
     const summaryText = (messages[2]?.result.content as { text: string }[])[0]!.text;
     const summaryData = JSON.parse(summaryText) as { analyzedFiles: number; completeness: string };

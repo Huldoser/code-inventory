@@ -36,6 +36,15 @@ export {
 export type { ModuleCyclesReport, ModuleCycle, ModuleCycleEdge, ModuleGraphOptions } from './cycles.ts';
 export { checkBoundaries, boundariesText, boundariesMarkdown } from './boundaries.ts';
 export type { BoundaryRule, BoundariesConfig, BoundaryViolation, BoundaryReport } from './boundaries.ts';
+export { dependencyAudit, depsText, depsMarkdown } from './deps.ts';
+export type {
+  DependencyAuditReport,
+  PackageDependencyAudit,
+  DependencyUsageSite,
+  UnlistedDependency,
+  DevInProductionDependency,
+  DeclaredDependencyWithoutImports,
+} from './deps.ts';
 export { loadConfig } from './config.ts';
 export type { ProjectConfig } from './config.ts';
 export { createMcpServer } from './mcp.ts';

@@ -17,6 +17,7 @@ import {
   reachabilityDot,
   reachabilityMermaid,
 } from './cycles.ts';
+import { dependencyAudit, depsMarkdown, depsText } from './deps.ts';
 import { diffInventories, diffMarkdown, diffText } from './diff.ts';
 import type { Inventory } from './model.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
@@ -149,6 +150,7 @@ async function main(): Promise<void> {
       diff: { type: 'string' },
       cycles: { type: 'boolean' },
       'check-boundaries': { type: 'boolean' },
+      deps: { type: 'boolean' },
       'workspace-entries': { type: 'boolean' },
       'next-routes': { type: 'boolean' },
       'next-app': { type: 'boolean' },
@@ -178,7 +180,7 @@ async function main(): Promise<void> {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--check-boundaries] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
+      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--check-boundaries] [--deps] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
         '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]\n',
     );
     return;
@@ -229,10 +231,12 @@ async function main(): Promise<void> {
   const callGraphQuery = values.callers !== undefined || values.callees !== undefined;
   const cyclesQuery = Boolean(values.cycles);
   const boundariesQuery = Boolean(values['check-boundaries']);
+  const depsQuery = Boolean(values.deps);
   const standaloneNonEntryQuery =
     values.diff !== undefined ||
     cyclesQuery ||
     boundariesQuery ||
+    depsQuery ||
     base !== undefined ||
     callGraphQuery ||
     values.symbol !== undefined;
@@ -247,10 +251,11 @@ async function main(): Promise<void> {
       values.depth !== undefined ||
       base !== undefined ||
       cyclesQuery ||
-      boundariesQuery)
+      boundariesQuery ||
+      depsQuery)
   ) {
     throw new Error(
-      '--diff cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, --cycles, --check-boundaries, or --changed-since.',
+      '--diff cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, --cycles, --check-boundaries, --deps, or --changed-since.',
     );
   }
   if (values.diff !== undefined && graphFormat) {
@@ -265,10 +270,11 @@ async function main(): Promise<void> {
       callGraphQuery ||
       values.depth !== undefined ||
       base !== undefined ||
-      boundariesQuery)
+      boundariesQuery ||
+      depsQuery)
   ) {
     throw new Error(
-      '--cycles cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, --check-boundaries, or --changed-since.',
+      '--cycles cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, --check-boundaries, --deps, or --changed-since.',
     );
   }
   if (
@@ -279,14 +285,32 @@ async function main(): Promise<void> {
       values.path !== undefined ||
       callGraphQuery ||
       values.depth !== undefined ||
-      base !== undefined)
+      base !== undefined ||
+      depsQuery)
   ) {
     throw new Error(
-      '--check-boundaries cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, or --changed-since.',
+      '--check-boundaries cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, --deps, or --changed-since.',
     );
   }
   if (boundariesQuery && graphFormat) {
     throw new Error('--check-boundaries supports summary, markdown, and json formats.');
+  }
+  if (
+    depsQuery &&
+    (cliEntryQuery ||
+      values['include-reads'] ||
+      values.symbol !== undefined ||
+      values.path !== undefined ||
+      callGraphQuery ||
+      values.depth !== undefined ||
+      base !== undefined)
+  ) {
+    throw new Error(
+      '--deps cannot be combined with entry options, --include-reads, --symbol, --path, --callers, --callees, --depth, or --changed-since.',
+    );
+  }
+  if (depsQuery && graphFormat) {
+    throw new Error('--deps supports summary, markdown, and json formats.');
   }
   if (values.path !== undefined && values.symbol !== undefined) {
     throw new Error('Select either --path or --symbol.');
@@ -429,6 +453,14 @@ async function main(): Promise<void> {
         : values.format === 'markdown'
           ? boundariesMarkdown(report)
           : boundariesText(report);
+  } else if (depsQuery) {
+    const report = dependencyAudit(directory, inventory);
+    output =
+      values.format === 'json'
+        ? JSON.stringify(report, null, 2) + '\n'
+        : values.format === 'markdown'
+          ? depsMarkdown(report)
+          : depsText(report);
   } else if (cyclesQuery) {
     const report = moduleCycles(inventory);
     output =
