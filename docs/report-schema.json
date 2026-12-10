@@ -936,6 +936,9 @@
         "baseTree": {
           "type": "string"
         },
+        "headTree": {
+          "type": "string"
+        },
         "snapshotId": {
           "type": "string"
         },
@@ -978,6 +981,21 @@
                 "properties": {
                   "kind": {
                     "enum": ["deleted-file", "no-hunks"]
+                  },
+                  "file": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["kind", "from", "file"],
+                "properties": {
+                  "kind": {
+                    "const": "renamed-file"
+                  },
+                  "from": {
+                    "type": "string"
                   },
                   "file": {
                     "type": "string"

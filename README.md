@@ -43,11 +43,11 @@ The lines that follow identify each reference by file, line, column, kind, and s
 | How do I scan one TypeScript project? | `node dist/cli.js . --project tsconfig.build.json`                           |
 | How do I expose tools to AI agents?   | `node dist/cli.js mcp test/fixtures/basic`                                   |
 
-In a Git checkout, run `npx code-inventory . --changed-since main` to see the declarations touched by tracked
-source changes, their exports, and references grouped by caller or test file. Deleted files and removed base lines
-appear separately. Add `--format markdown` for a Markdown report suitable for pull request comments or CI summaries, or
+In a Git checkout, run `npx code-inventory . --changed-since main` (or pass a commit range such as `main..HEAD` or `main...HEAD`) to see the declarations touched by tracked
+source changes, their exports, and references grouped by caller or test file. Deleted files, renamed files, and removed base lines
+appear separately (and renamed files with edits report only the edited declarations). Add `--format markdown` for a Markdown report suitable for pull request comments or CI summaries, or
 `--format json` to consume one shortest path of calls, constructions, or JSX elements per candidate test and changed
-declaration. The query uses the current checkout, including staged and unstaged edits.
+declaration. With a single revision, the query compares against the current checkout including staged and unstaged edits; with `base..head` or `base...head`, it diffs the commit range directly without modifying the working tree.
 
 Use `--workspace-entries` to trace npm or pnpm workspace packages (from `package.json` `workspaces` or `pnpm-workspace.yaml`) and identify which manifest selected each file.
 Use `--next-routes` at a Next.js app root to trace exported HTTP handlers, or `--next-app` to trace Next.js App Router convention files (pages, layouts, route handlers, error/loading/not-found/template/default/metadata routes, middleware/proxy, and instrumentation) and their directly resolved callable framework exports.

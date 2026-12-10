@@ -132,18 +132,23 @@
           </dd>
           <dt><code>--changed-since revision</code></dt>
           <dd>
-            Compare a local Git revision directly with the tracked working tree under the scan root, including staged
-            and unstaged changes. Untracked files enter the diff once staged. The summary groups current references by
-            caller or test file and shows module exports, including re-exports. Changed lines select overlapping
-            declarations, including an enclosing declaration when the line also contains its own code. Reads include
-            callback arguments. Test references identify source sites and do not establish runtime coverage. Removed
-            lines use base coordinates. Deleted files and the old side of renames have no current declaration to query.
-            Each candidate test has one shortest chain of resolved calls, constructions, or JSX elements to the changed
-            declaration. Paths start at a site in a test file. An unexecuted helper in a test file may supply such a
-            site. Use summary, Markdown, or JSON output. Markdown escapes source-controlled names, paths, diff notes,
-            and diagnostics for pull request comments or CI summaries. The JSON report has kind
-            <code>change-impact</code>, schemaVersion 1, baseTree, snapshotId, diagnostics, changes and diff notes.
-            Within each change, tests[].path lists located references from the test toward the declaration.
+            Compare a local Git revision directly with the tracked working tree under the scan root (including staged
+            and unstaged changes), or pass a commit range such as <code>base..head</code> (two-dot tree diff) or
+            <code>base...head</code> (merge-base diff) to inspect committed changes without modifying the working tree.
+            Untracked files enter a working-tree diff once staged. The summary groups current references by caller or
+            test file and shows module exports, including re-exports. Changed lines select overlapping declarations,
+            including an enclosing declaration when the line also contains its own code. Reads include callback
+            arguments. Test references identify source sites and do not establish runtime coverage. Removed lines use
+            base coordinates. Renamed files are detected with Git rename tracking (<code>-M</code>) and recorded as
+            <code>renamed-file</code> diff notes; pure renames do not mark every declaration changed, and edited renames
+            report only the edited declarations. Deleted files have no current declaration to query. Each candidate test
+            has one shortest chain of resolved calls, constructions, or JSX elements to the changed declaration. Paths
+            start at a site in a test file. An unexecuted helper in a test file may supply such a site. Use summary,
+            Markdown, or JSON output. Markdown escapes source-controlled names, paths, diff notes, and diagnostics for
+            pull request comments or CI summaries. The JSON report has kind <code>change-impact</code>, schemaVersion 1,
+            <code>baseTree</code>, optional <code>headTree</code> (set for commit ranges), <code>snapshotId</code>,
+            <code>diagnostics</code>, <code>changes</code>, and diff <code>notes</code>. Within each change,
+            <code>tests[].path</code> lists located references from the test toward the declaration.
           </dd>
           <dt><code>--workspace-entries</code></dt>
           <dd>
@@ -385,8 +390,10 @@
           </dd>
           <dt><code>change_impact</code></dt>
           <dd>
-            Requires Git revision <code>base</code> (for example <code>HEAD</code> or <code>main</code>). Compares the
-            revision against the tracked working tree and defaults <code>refresh</code> to <code>true</code>.
+            Requires Git revision or commit range <code>base</code> (for example <code>HEAD</code>, <code>main</code>,
+            <code>main..HEAD</code>, or <code>main...HEAD</code>). Compares a single revision against the tracked
+            working tree or diffs the commit range directly, tracking renames in diff notes, and defaults
+            <code>refresh</code> to <code>true</code>.
           </dd>
         </dl>
         <h2 id="exit-codes">Exit codes</h2>
