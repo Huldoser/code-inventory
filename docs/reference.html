@@ -118,11 +118,15 @@
             Statically audit external package imports in the inventory against root and workspace
             <code>package.json</code> manifests. Reports <code>unlisted</code> imports missing from manifests,
             <code>devInProduction</code> runtime imports of <code>devDependencies</code> in production-scoped files, and
-            <code>noStaticImports</code> declarations (noting that CLI binaries, plugins, and runtime-only consumers are
-            outside static import evidence). Accounts for Node built-ins, <code>@types/*</code> pairs, package
-            self-references, and <code>tsconfig.json</code> path aliases. Supports <code>summary</code>,
-            <code>markdown</code>, and <code>json</code> (<code>schemaVersion</code> 1,
-            <code>kind: 'dependency-audit'</code>) output, and works with <code>--from</code>. Library callers can use
+            <code>noStaticImports</code> declarations. Accounts for Node built-ins, <code>@types/*</code> pairs, package
+            self-references, and <code>tsconfig.json</code> path aliases, and separates declared packages with static
+            evidence in <code>package.json</code> <code>scripts</code> / <code>lint-staged</code> /
+            <code>eslintConfig</code> / <code>prettier</code>, <code>tsconfig*.json</code> <code>extends</code> /
+            <code>types</code>, <code>.changeset/config.json</code>, or root JS/TS/JSON config files into optional
+            <code>referencedOutsideImports</code> (with exact source labels). Supports <code>summary</code>,
+            <code>markdown</code>, <code>json</code> (<code>schemaVersion</code> 1,
+            <code>kind: 'dependency-audit'</code>), and <code>sarif</code> output, and works with
+            <code>--from</code> and <code>--baseline</code>. Library callers can use
             <code>dependencyAudit(directory, inventory)</code>.
           </dd>
           <dt><code>--baseline report-json</code></dt>
@@ -228,6 +232,22 @@
             module initialization and invocation of directly resolved callable framework exports (functions, methods,
             and constructors); unresolved or non-callable exports (such as wrapped components or plain objects) are
             skipped while keeping the file's module root.
+          </dd>
+          <dt><code>--preset name</code></dt>
+          <dd>
+            Select analyzed entry files and directly resolved callable framework exports for a named framework preset
+            without executing project code. Repeatable. Supported presets: <code>vite</code> (statically resolves
+            <code>&lt;script src="..."&gt;</code> entries from <code>index.html</code>, <code>vite.config.*</code>, or
+            <code>src/main.*</code>/<code>src/index.*</code> fallback),
+            <code>vitest</code> (<code>vitest.config.*</code>, <code>vitest.workspace.*</code>, and
+            <code>*.test.*</code>/<code>*.spec.*</code> files), <code>react-router</code> (Remix / React Router v7
+            <code>root</code>, <code>entry.client</code>/<code>entry.server</code>, <code>routes</code>, and route
+            loaders/actions/components), <code>sveltekit</code> (<code>svelte.config.*</code>, <code>hooks</code>,
+            <code>params</code>, <code>+page</code>/<code>+layout</code>/<code>+server</code> files),
+            <code>astro</code> (<code>astro.config.*</code>, middleware, content config, actions, and
+            <code>src/pages/**/*.[jt]s</code> endpoints), <code>next-pages</code> (Next.js Pages Router pages, API
+            routes, and middleware), and <code>next-app</code> (alias for <code>--next-app</code>). Library callers can
+            use <code>frameworkEntries(directory, inventory, presets)</code>.
           </dd>
           <dt><code>--package-entries</code></dt>
           <dd>
@@ -360,9 +380,9 @@
             flags.
           </dd>
           <dt>
-            <code>entries</code>, <code>entryGlobs</code>, <code>entrySymbols</code> (<code>string[]</code>) ·
-            <code>packageEntries</code>, <code>workspaceEntries</code>, <code>nextRoutes</code>, <code>nextApp</code>
-            (<code>boolean</code>)
+            <code>entries</code>, <code>entryGlobs</code>, <code>entrySymbols</code>,
+            <code>presets</code> (<code>string[]</code>) · <code>packageEntries</code>, <code>workspaceEntries</code>,
+            <code>nextRoutes</code>, <code>nextApp</code> (<code>boolean</code>)
           </dt>
           <dd>
             Default entry selection for reachability and <code>--path</code> queries. Ignored when running standalone
@@ -454,8 +474,9 @@
           <dd>
             Accepts optional <code>entries</code>, <code>entryGlobs</code>, <code>entrySymbols</code>,
             <code>entryExports</code>, <code>includeReads</code>, <code>packageEntries</code>,
-            <code>workspaceEntries</code>, <code>nextRoutes</code>, and <code>nextApp</code>. Falls back to entry
-            defaults from <code>code-inventory.json</code> when no entry-selecting arguments are passed.
+            <code>workspaceEntries</code>, <code>nextRoutes</code>, <code>nextApp</code>, and <code>presets</code>.
+            Falls back to entry defaults from <code>code-inventory.json</code> when no entry-selecting arguments are
+            passed.
           </dd>
           <dt><code>entry_path</code></dt>
           <dd>
@@ -629,15 +650,15 @@
         <p>
           The package root exports scan, createScanner, loadConfig, createMcpServer, usages, findings, callers, callees,
           moduleCycles, checkBoundaries, dependencyAudit, loadBaselineReport, filterBoundariesBaseline,
-          filterCyclesBaseline, filterDepsBaseline, reachability, packageEntries, entryPath, and diffInventories. scan
-          reads a directory synchronously; createScanner(root, options?) returns a reusable incremental scanner
-          (<code>scan()</code>, <code>reset()</code>) that reuses unchanged TypeScript ASTs and programs across edits.
-          loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig from
-          explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
-          (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with
-          handleMessage(rawLine), close(), incremental snapshot caching, and optional <code>watch</code> mode. The other
-          queries operate on its inventory or reachability report, except packageEntries(directory, inventory), which
-          also reads the matching manifest and build configuration. callers(inventory, selector, options?) and
+          filterCyclesBaseline, filterDepsBaseline, reachability, packageEntries, frameworkEntries, FRAMEWORK_PRESETS,
+          entryPath, and diffInventories. scan reads a directory synchronously; createScanner(root, options?) returns a
+          reusable incremental scanner (<code>scan()</code>, <code>reset()</code>) that reuses unchanged TypeScript ASTs
+          and programs across edits. loadConfig(directory, explicitPath?) reads and strictly validates a static JSON
+          ProjectConfig from explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in
+          directory (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server
+          with handleMessage(rawLine), close(), incremental snapshot caching, and optional <code>watch</code> mode. The
+          other queries operate on its inventory or reachability report, except packageEntries(directory, inventory),
+          which also reads the matching manifest and build configuration. callers(inventory, selector, options?) and
           callees(inventory, selector, options?) traverse resolved call, construction, and JSX edges in reverse or
           forward breadth-first order with an optional <code>{ maxDepth }</code> limit. workspaceEntries(directory,
           inventory) reads <code>package.json</code> <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and

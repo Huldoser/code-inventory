@@ -1311,6 +1311,22 @@
               "section": { "enum": ["dependencies", "devDependencies", "optionalDependencies"] }
             }
           }
+        },
+        "referencedOutsideImports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "section", "sources"],
+            "properties": {
+              "name": { "type": "string" },
+              "section": { "enum": ["dependencies", "devDependencies", "optionalDependencies"] },
+              "sources": {
+                "type": "array",
+                "items": { "type": "string" },
+                "minItems": 1
+              }
+            }
+          }
         }
       }
     },

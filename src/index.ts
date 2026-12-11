@@ -19,6 +19,8 @@ export { packageEntries, workspaceEntries } from './package-entries.ts';
 export { changeImpact, changeImpactMarkdown } from './change-impact.ts';
 export type { ChangeImpact } from './change-impact.ts';
 export { nextAppEntries, nextRouteEntries } from './next-routes.ts';
+export { FRAMEWORK_PRESETS, frameworkEntries } from './framework-entries.ts';
+export type { FrameworkPreset } from './framework-entries.ts';
 export { callers, callees } from './call-graph.ts';
 export type { CallGraph, CallGraphNode, CallGraphOptions } from './call-graph.ts';
 export { diffInventories, diffText, diffMarkdown } from './diff.ts';
@@ -45,6 +47,7 @@ export type {
   UnlistedDependency,
   DevInProductionDependency,
   DeclaredDependencyWithoutImports,
+  ExternalDependencyReference,
 } from './deps.ts';
 export { filterBoundariesBaseline, filterCyclesBaseline, filterDepsBaseline, loadBaselineReport } from './baseline.ts';
 export type { BaselineReportKind, BaselineSummary } from './baseline.ts';

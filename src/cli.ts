@@ -21,6 +21,7 @@ import {
 import { dependencyAudit, depsMarkdown, depsText } from './deps.ts';
 import { diffInventories, diffMarkdown, diffText } from './diff.ts';
 import type { Inventory } from './model.ts';
+import { frameworkEntries } from './framework-entries.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
 import { packageEntries, workspaceEntries } from './package-entries.ts';
 import type { ScanOptions } from './projects.ts';
@@ -159,6 +160,7 @@ async function main(): Promise<void> {
       'workspace-entries': { type: 'boolean' },
       'next-routes': { type: 'boolean' },
       'next-app': { type: 'boolean' },
+      preset: { type: 'string', multiple: true },
       'package-entries': { type: 'boolean' },
       'entry-exports': { type: 'boolean' },
       'include-reads': { type: 'boolean' },
@@ -185,7 +187,7 @@ async function main(): Promise<void> {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--check-boundaries] [--deps] [--baseline report-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot|sarif] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
+      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--check-boundaries] [--deps] [--baseline report-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--preset name] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot|sarif] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
         '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--watch]\n',
     );
     return;
@@ -228,7 +230,8 @@ async function main(): Promise<void> {
     values['package-entries'] ||
     values['workspace-entries'] ||
     values['next-routes'] ||
-    values['next-app'],
+    values['next-app'] ||
+    values.preset?.length,
   );
   const cliEntrySelecting = cliFileEntryQuery || Boolean(values['entry-symbol']);
   const cliEntryQuery = cliEntrySelecting || Boolean(values['entry-exports']);
@@ -400,13 +403,19 @@ async function main(): Promise<void> {
     (cliEntrySelecting ? Boolean(values['next-routes']) : Boolean(loadedConfig?.nextRoutes));
   const useNextApp =
     !standaloneNonEntryQuery && (cliEntrySelecting ? Boolean(values['next-app']) : Boolean(loadedConfig?.nextApp));
+  const effectivePresets = standaloneNonEntryQuery
+    ? []
+    : cliEntrySelecting
+      ? (values.preset ?? [])
+      : (loadedConfig?.presets ?? []);
   const effectiveFileEntryQuery =
     effectiveEntries.length > 0 ||
     effectiveEntryGlobs.length > 0 ||
     usePackageEntries ||
     useWorkspaceEntries ||
     useNextRoutes ||
-    useNextApp;
+    useNextApp ||
+    effectivePresets.length > 0;
   const useEntryExports =
     !standaloneNonEntryQuery &&
     (cliEntrySelecting
@@ -536,17 +545,21 @@ async function main(): Promise<void> {
     const origins = useWorkspaceEntries ? workspaceEntries(directory, inventory) : [];
     const routes = useNextRoutes ? nextRouteEntries(inventory) : { files: [], symbols: [] };
     const nextApp = useNextApp ? nextAppEntries(inventory) : { files: [], symbols: [] };
+    const presetEntries = effectivePresets.length
+      ? frameworkEntries(directory, inventory, effectivePresets)
+      : { files: [], symbols: [] };
     const entries = [
       ...origins.map((origin) => origin.file),
       ...routes.files,
       ...nextApp.files,
+      ...presetEntries.files,
       ...effectiveEntries,
       ...(usePackageEntries ? packageEntries(directory, inventory) : []),
     ];
     const paths = effectiveEntryQuery
       ? reachability(inventory, entries, {
           entryGlobs: effectiveEntryGlobs,
-          entrySymbols: [...effectiveEntrySymbols, ...routes.symbols, ...nextApp.symbols],
+          entrySymbols: [...effectiveEntrySymbols, ...routes.symbols, ...nextApp.symbols, ...presetEntries.symbols],
           entryExports: useEntryExports,
           includeReads: useIncludeReads,
         })

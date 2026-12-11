@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { BoundariesConfig, BoundaryRule } from './boundaries.ts';
+import { assertFrameworkPreset, type FrameworkPreset } from './framework-entries.ts';
 
 export interface ProjectConfig {
   projects?: string[];
@@ -19,6 +20,7 @@ export interface ProjectConfig {
   workspaceEntries?: boolean;
   nextRoutes?: boolean;
   nextApp?: boolean;
+  presets?: FrameworkPreset[];
   skipTypecheck?: boolean;
   strict?: boolean;
   boundaries?: BoundariesConfig;
@@ -162,6 +164,13 @@ function validateConfig(data: unknown, filePath: string): ProjectConfig {
         scopes[scopeKey as ScopeKey] = [...scopeValue];
       }
       config.scopes = scopes;
+      continue;
+    }
+    if (key === 'presets') {
+      if (!isStringArray(value)) {
+        throw new Error(`Invalid config option "presets" in ${filePath}: expected an array of strings.`);
+      }
+      config.presets = value.map((item) => assertFrameworkPreset(item));
       continue;
     }
     if (key === 'boundaries') {
