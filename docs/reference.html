@@ -125,6 +125,19 @@
             <code>kind: 'dependency-audit'</code>) output, and works with <code>--from</code>. Library callers can use
             <code>dependencyAudit(directory, inventory)</code>.
           </dd>
+          <dt><code>--baseline report-json</code></dt>
+          <dd>
+            Filter <code>--check-boundaries</code>, <code>--cycles</code>, or <code>--deps</code> against a previously
+            saved <code>schemaVersion</code> 1 JSON report of the matching kind (<code>boundary-report</code>,
+            <code>module-cycles</code>, or <code>dependency-audit</code>) so only newly introduced findings are
+            reported. Matches findings structurally (independent of line numbers), records
+            <code>baseline: { snapshotId, suppressed }</code> in the output report, works with <code>--from</code> and
+            <code>--format sarif</code> (and renders only new cycles for <code>--cycles --format mermaid|dot</code>),
+            and sets exit code 2 under <code>--strict</code> when new boundary violations, new cycles, or new
+            <code>unlisted</code>/<code>devInProduction</code> dependency findings remain (or when the scan is partial).
+            Library callers can use <code>loadBaselineReport()</code>, <code>filterBoundariesBaseline()</code>,
+            <code>filterCyclesBaseline()</code>, and <code>filterDepsBaseline()</code>.
+          </dd>
           <dt><code>--project config</code></dt>
           <dd>
             Select a config relative to the scan root and follow its transitive project references. Repeat to select
@@ -456,18 +469,21 @@
           <dt><code>module_cycles</code></dt>
           <dd>
             Detects strongly connected module dependency cycles among analyzed files, with optional
-            <code>includeTypeOnly</code> (boolean, default <code>false</code>).
+            <code>includeTypeOnly</code> (boolean, default <code>false</code>) and optional
+            <code>baselinePath</code> (saved <code>module-cycles</code> JSON report to suppress existing cycles).
           </dd>
           <dt><code>check_boundaries</code></dt>
           <dd>
             Checks module import boundary rules and optional <code>noCycles</code> using inline arguments or
-            <code>boundaries</code> from <code>code-inventory.json</code>.
+            <code>boundaries</code> from <code>code-inventory.json</code>, with optional
+            <code>baselinePath</code> (saved <code>boundary-report</code> JSON report to suppress existing violations).
           </dd>
           <dt><code>dependency_audit</code></dt>
           <dd>
             Audits external package imports against root and workspace <code>package.json</code> manifests for unlisted
             imports, <code>devDependencies</code> imported in production, and declared packages with no static source
-            imports found.
+            imports found, with optional <code>baselinePath</code> (saved <code>dependency-audit</code> JSON report to
+            suppress existing findings).
           </dd>
           <dt><code>module_graph</code></dt>
           <dd>
@@ -494,11 +510,11 @@
             An invalid option, failed query, or read or write error sends an explanation to stderr. Stop before
             consuming output. In particular, an existing <code>--output</code> file may be from an earlier run.
           </dd>
-          <dt><code>2</code> · Strict check failed (partial scan or boundary violations)</dt>
+          <dt><code>2</code> · Strict check failed (partial scan, boundary violations, or new baselined findings)</dt>
           <dd>
-            Read the report from stdout or the new file named by <code>--output</code>. Inspect its diagnostics or
-            boundary violations before using the results. A complete scan with no violations under
-            <code>--strict</code> exits with 0.
+            Read the report from stdout or the new file named by <code>--output</code>. Inspect its diagnostics,
+            boundary violations, or newly introduced baselined cycles/dependency findings before using the results. A
+            complete scan with no violations under <code>--strict</code> exits with 0.
           </dd>
         </dl>
         <h2 id="projects">Project selection</h2>
@@ -608,11 +624,12 @@
         <h2>Consuming the 0.x API</h2>
         <p>
           The package root exports scan, loadConfig, createMcpServer, usages, findings, callers, callees, moduleCycles,
-          checkBoundaries, dependencyAudit, reachability, packageEntries, entryPath, and diffInventories. scan reads a
-          directory synchronously. loadConfig(directory, explicitPath?) reads and strictly validates a static JSON
-          ProjectConfig from explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in
-          directory (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server
-          with handleMessage(rawLine) and in-memory snapshot caching. The other queries operate on its inventory or
+          checkBoundaries, dependencyAudit, loadBaselineReport, filterBoundariesBaseline, filterCyclesBaseline,
+          filterDepsBaseline, reachability, packageEntries, entryPath, and diffInventories. scan reads a directory
+          synchronously. loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig
+          from explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
+          (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with
+          handleMessage(rawLine) and in-memory snapshot caching. The other queries operate on its inventory or
           reachability report, except packageEntries(directory, inventory), which also reads the matching manifest and
           build configuration. callers(inventory, selector, options?) and callees(inventory, selector, options?)
           traverse resolved call, construction, and JSX edges in reverse or forward breadth-first order with an optional

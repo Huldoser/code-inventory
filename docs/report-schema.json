@@ -1133,6 +1133,19 @@
         }
       }
     },
+    "baselineSummary": {
+      "type": "object",
+      "required": ["snapshotId", "suppressed"],
+      "properties": {
+        "snapshotId": {
+          "type": "string"
+        },
+        "suppressed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "cyclesReport": {
       "type": "object",
       "required": ["schemaVersion", "kind", "snapshotId", "completeness", "diagnostics", "cycles"],
@@ -1160,6 +1173,9 @@
           "items": {
             "$ref": "#/definitions/moduleCycle"
           }
+        },
+        "baseline": {
+          "$ref": "#/definitions/baselineSummary"
         }
       }
     },
@@ -1231,6 +1247,9 @@
           "items": {
             "$ref": "#/definitions/boundaryViolation"
           }
+        },
+        "baseline": {
+          "$ref": "#/definitions/baselineSummary"
         }
       }
     },
@@ -1314,6 +1333,9 @@
         "limitations": {
           "type": "array",
           "items": { "type": "string" }
+        },
+        "baseline": {
+          "$ref": "#/definitions/baselineSummary"
         }
       }
     }

@@ -1,3 +1,4 @@
+import type { BaselineSummary } from './baseline.ts';
 import type { CallGraph } from './call-graph.ts';
 import { compare } from './discovery.ts';
 import type { CodeSymbol, Inventory, Location, ModuleReference } from './model.ts';
@@ -25,6 +26,7 @@ export interface ModuleCyclesReport {
   completeness: Inventory['completeness'];
   diagnostics: Inventory['diagnostics'];
   cycles: ModuleCycle[];
+  baseline?: BaselineSummary;
 }
 
 export interface ModuleGraphOptions {
@@ -198,6 +200,9 @@ export function cyclesText(report: ModuleCyclesReport): string {
       lines.push(`  Component files: ${cycle.files.join(', ')}`);
     }
   }
+  if (report.baseline) {
+    lines.push(`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`);
+  }
   lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
   return lines.join('\n') + '\n';
 }
@@ -210,6 +215,9 @@ export function cyclesMarkdown(report: ModuleCyclesReport): string {
     '',
     `Snapshot: ${report.snapshotId}`,
     '',
+    ...(report.baseline
+      ? [`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`, '']
+      : []),
     `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
     '',
     '## Cycles',
@@ -324,9 +332,12 @@ function renderDotGraph(
   return lines.join('\n') + '\n';
 }
 
-function buildModuleGraphData(inventory: Inventory, options: ModuleGraphOptions & { cyclesOnly?: boolean } = {}) {
+function buildModuleGraphData(
+  inventory: Inventory,
+  options: ModuleGraphOptions & { cyclesOnly?: boolean; cyclesReport?: ModuleCyclesReport } = {},
+) {
   const { files, edges } = collectModuleEdges(inventory, options);
-  const cycleReport = moduleCycles(inventory, options);
+  const cycleReport = options.cyclesReport ?? moduleCycles(inventory, options);
   const cyclicFiles = new Set<string>();
   const cyclicPairs = new Set<string>();
   for (const cycle of cycleReport.cycles) {
@@ -351,7 +362,7 @@ function buildModuleGraphData(inventory: Inventory, options: ModuleGraphOptions 
 /** Render the module dependency graph (or only cyclic subgraphs) in Mermaid flowchart syntax. */
 export function moduleGraphMermaid(
   inventory: Inventory,
-  options: ModuleGraphOptions & { cyclesOnly?: boolean } = {},
+  options: ModuleGraphOptions & { cyclesOnly?: boolean; cyclesReport?: ModuleCyclesReport } = {},
 ): string {
   const { nodes, edges } = buildModuleGraphData(inventory, options);
   return renderMermaidGraph(
@@ -365,7 +376,7 @@ export function moduleGraphMermaid(
 /** Render the module dependency graph (or only cyclic subgraphs) in Graphviz DOT syntax. */
 export function moduleGraphDot(
   inventory: Inventory,
-  options: ModuleGraphOptions & { cyclesOnly?: boolean } = {},
+  options: ModuleGraphOptions & { cyclesOnly?: boolean; cyclesReport?: ModuleCyclesReport } = {},
 ): string {
   const { nodes, edges } = buildModuleGraphData(inventory, options);
   return renderDotGraph(

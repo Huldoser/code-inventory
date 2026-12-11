@@ -1,3 +1,4 @@
+import type { BaselineSummary } from './baseline.ts';
 import { moduleCycles } from './cycles.ts';
 import { compare } from './discovery.ts';
 import { globMatcher } from './globs.ts';
@@ -38,6 +39,7 @@ export interface BoundaryReport {
   diagnostics: Inventory['diagnostics'];
   rulesChecked: number;
   violations: BoundaryViolation[];
+  baseline?: BaselineSummary;
 }
 
 /** Check declarative module import boundary rules and optional cycle prohibitions against an inventory. */
@@ -124,6 +126,9 @@ export function boundariesText(report: BoundaryReport): string {
     const at = `${violation.location.file}:${violation.location.line}:${violation.location.column}`;
     lines.push(`- [${violation.rule}] ${at}: ${violation.message}`);
   }
+  if (report.baseline) {
+    lines.push(`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`);
+  }
   lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
   return lines.join('\n') + '\n';
 }
@@ -135,6 +140,9 @@ export function boundariesMarkdown(report: BoundaryReport): string {
     '',
     `Snapshot: ${report.snapshotId}`,
     '',
+    ...(report.baseline
+      ? [`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`, '']
+      : []),
     `Rules checked: ${report.rulesChecked}`,
     '',
     `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,

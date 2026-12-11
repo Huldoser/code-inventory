@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { posix, resolve } from 'node:path';
 import picomatch from 'picomatch/posix.js';
+import type { BaselineSummary } from './baseline.ts';
 import { compare, discover, portablePath, scopeOf } from './discovery.ts';
 import type { Inventory, Location, Scope } from './model.ts';
 import { parsePnpmWorkspacePackages } from './pnpm-workspace.ts';
@@ -45,6 +46,7 @@ export interface DependencyAuditReport {
   diagnostics: Inventory['diagnostics'];
   packages: PackageDependencyAudit[];
   limitations: string[];
+  baseline?: BaselineSummary;
 }
 
 const LIMITATIONS = [
@@ -353,6 +355,9 @@ export function depsText(report: DependencyAuditReport): string {
       }
     }
   }
+  if (report.baseline) {
+    lines.push(`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`);
+  }
   lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
   lines.push(...report.limitations);
   return lines.join('\n') + '\n';
@@ -365,6 +370,9 @@ export function depsMarkdown(report: DependencyAuditReport): string {
     '',
     `Snapshot: ${report.snapshotId}`,
     '',
+    ...(report.baseline
+      ? [`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`, '']
+      : []),
     `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
     '',
   ];
