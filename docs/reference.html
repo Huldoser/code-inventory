@@ -396,7 +396,7 @@
           </dd>
         </dl>
         <h2 id="mcp">MCP server</h2>
-        <pre><code>code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]</code></pre>
+        <pre><code>code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--watch]</code></pre>
         <p>
           Starts a read-only Model Context Protocol (MCP) server over stdio using newline-delimited JSON-RPC 2.0 with no
           extra dependencies. The server never writes non-JSON output to stdout and never executes code from the scanned
@@ -413,11 +413,15 @@
   }
 }</code></pre>
         <p>
-          Snapshots are cached in memory per resolved directory and effective scan options so follow-up queries answer
-          immediately without rescanning. Every tool accepts optional <code>directory</code> (defaults to the server
-          root) and <code>refresh</code> (set to <code>true</code> to force a fresh scan and reload
+          Snapshots are backed by an incremental <code>createScanner()</code> session per resolved directory and
+          effective scan options, reusing unchanged TypeScript ASTs and previous programs across refreshes and returning
+          immediately when no inputs changed. Every tool accepts optional <code>directory</code> (defaults to the server
+          root) and <code>refresh</code> (set to <code>true</code> to force an incremental refresh and reload
           <code>code-inventory.json</code>; <code>change_impact</code> defaults <code>refresh</code> to
-          <code>true</code> so working-tree edits are always current unless <code>refresh: false</code> is passed).
+          <code>true</code> so working-tree edits are always current unless <code>refresh: false</code> is passed). Pass
+          <code>--watch</code> (or <code>createMcpServer({ watch: true })</code>) to watch analyzed directories with
+          <code>fs.watch</code> and automatically mark cached snapshots dirty when files change; call
+          <code>server.close()</code> when using <code>createMcpServer()</code> programmatically to release watchers.
         </p>
         <dl>
           <dt><code>scan_summary</code></dt>
@@ -623,29 +627,32 @@
         </p>
         <h2>Consuming the 0.x API</h2>
         <p>
-          The package root exports scan, loadConfig, createMcpServer, usages, findings, callers, callees, moduleCycles,
-          checkBoundaries, dependencyAudit, loadBaselineReport, filterBoundariesBaseline, filterCyclesBaseline,
-          filterDepsBaseline, reachability, packageEntries, entryPath, and diffInventories. scan reads a directory
-          synchronously. loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig
-          from explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
+          The package root exports scan, createScanner, loadConfig, createMcpServer, usages, findings, callers, callees,
+          moduleCycles, checkBoundaries, dependencyAudit, loadBaselineReport, filterBoundariesBaseline,
+          filterCyclesBaseline, filterDepsBaseline, reachability, packageEntries, entryPath, and diffInventories. scan
+          reads a directory synchronously; createScanner(root, options?) returns a reusable incremental scanner
+          (<code>scan()</code>, <code>reset()</code>) that reuses unchanged TypeScript ASTs and programs across edits.
+          loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig from
+          explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
           (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with
-          handleMessage(rawLine) and in-memory snapshot caching. The other queries operate on its inventory or
-          reachability report, except packageEntries(directory, inventory), which also reads the matching manifest and
-          build configuration. callers(inventory, selector, options?) and callees(inventory, selector, options?)
-          traverse resolved call, construction, and JSX edges in reverse or forward breadth-first order with an optional
-          <code>{ maxDepth }</code> limit. workspaceEntries(directory, inventory) reads <code>package.json</code>
-          <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and returns manifest origins.
-          nextRouteEntries(inventory) returns route files and handler IDs. nextAppEntries(inventory) returns Next.js App
-          Router convention files and directly resolved callable framework export IDs. changeImpact(directory, base,
-          inventory) queries Git against the current matching scan and returns the structured change report.
-          diffInventories(before, after) compares two snapshots structurally without rescanning. Pass the packageEntries
-          result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest path, including
-          the selected file or invocation root and target, or null for an unreached ID. Select the ID with usages. Each
-          non-root node carries the edge kind and source location. summary, usageText, callGraphText, cyclesText,
-          cyclesMarkdown, boundariesText, boundariesMarkdown, depsText, depsMarkdown, diffText, markdown,
-          changeImpactMarkdown(report, inventory), diffMarkdown(diff), moduleGraphMermaid, moduleGraphDot,
-          callGraphMermaid, callGraphDot, reachabilityMermaid, reachabilityDot, inventorySarif, cyclesSarif,
-          boundariesSarif, and depsSarif render display text, diagrams, and SARIF 2.1.0 logs.
+          handleMessage(rawLine), close(), incremental snapshot caching, and optional <code>watch</code> mode. The other
+          queries operate on its inventory or reachability report, except packageEntries(directory, inventory), which
+          also reads the matching manifest and build configuration. callers(inventory, selector, options?) and
+          callees(inventory, selector, options?) traverse resolved call, construction, and JSX edges in reverse or
+          forward breadth-first order with an optional <code>{ maxDepth }</code> limit. workspaceEntries(directory,
+          inventory) reads <code>package.json</code> <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and
+          returns manifest origins. nextRouteEntries(inventory) returns route files and handler IDs.
+          nextAppEntries(inventory) returns Next.js App Router convention files and directly resolved callable framework
+          export IDs. changeImpact(directory, base, inventory) queries Git against the current matching scan and returns
+          the structured change report. diffInventories(before, after) compares two snapshots structurally without
+          rescanning. Pass the packageEntries result to reachability. entryPath(report, symbolId) returns the ordered
+          nodes of one shortest path, including the selected file or invocation root and target, or null for an
+          unreached ID. Select the ID with usages. Each non-root node carries the edge kind and source location.
+          summary, usageText, callGraphText, cyclesText, cyclesMarkdown, boundariesText, boundariesMarkdown, depsText,
+          depsMarkdown, diffText, markdown, changeImpactMarkdown(report, inventory), diffMarkdown(diff),
+          moduleGraphMermaid, moduleGraphDot, callGraphMermaid, callGraphDot, reachabilityMermaid, reachabilityDot,
+          inventorySarif, cyclesSarif, boundariesSarif, and depsSarif render display text, diagrams, and SARIF 2.1.0
+          logs.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>

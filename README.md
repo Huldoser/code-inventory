@@ -101,7 +101,7 @@ Start a zero-dependency [Model Context Protocol (MCP)](https://modelcontextproto
 }
 ```
 
-The server accepts optional `--config`, `--no-config`, `--project`, `--exclude`, `--test`, `--tooling`, `--production`, and `--skip-typecheck` flags, reads files without executing project code (only `change_impact` invokes `git`), and keeps an in-memory inventory snapshot cached per `(directory, scanOptions)` across tool calls. Pass `refresh: true` to any tool after editing files (`change_impact` defaults `refresh` to `true`).
+The server accepts optional `--config`, `--no-config`, `--project`, `--exclude`, `--test`, `--tooling`, `--production`, `--skip-typecheck`, and `--watch` flags, reads files without executing project code (only `change_impact` invokes `git`), and keeps an incremental scanner session cached per `(directory, scanOptions)` across tool calls (reusing unchanged TypeScript ASTs and programs on refresh and short-circuiting when no inputs changed). Pass `refresh: true` to any tool after editing files (`change_impact` defaults `refresh` to `true`), or pass `--watch` (library: `createMcpServer({ watch: true })`) to mark cached snapshots dirty automatically on file edits.
 
 Exposed read-only tools: `scan_summary`, `list_symbols`, `symbol_usages`, `list_findings`, `callers`, `callees`, `reachability`, `entry_path`, `change_impact`, `module_cycles`, `check_boundaries`, `dependency_audit`, `module_graph`, and `diff_inventories`. See the [MCP server reference](docs/reference.html#mcp) for full tool arguments.
 
@@ -118,7 +118,7 @@ const usage = usages(inventory, 'normalize');
 const paths = reachability(inventory, ['app.ts']);
 ```
 
-The package also exports `loadConfig`, `createMcpServer`, `findings`, `callers`, `callees`, `moduleCycles`, `checkBoundaries`, `dependencyAudit`, `filterBoundariesBaseline`, `filterCyclesBaseline`, `filterDepsBaseline`, `loadBaselineReport`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `nextAppEntries`, `entryPath`, `changeImpact`, `diffInventories`, `summary`, `usageText`, `callGraphText`, `diffText`, `markdown`, `changeImpactMarkdown`, and `diffMarkdown`.
+The package also exports `createScanner`, `loadConfig`, `createMcpServer`, `findings`, `callers`, `callees`, `moduleCycles`, `checkBoundaries`, `dependencyAudit`, `filterBoundariesBaseline`, `filterCyclesBaseline`, `filterDepsBaseline`, `loadBaselineReport`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `nextAppEntries`, `entryPath`, `changeImpact`, `diffInventories`, `summary`, `usageText`, `callGraphText`, `diffText`, `markdown`, `changeImpactMarkdown`, and `diffMarkdown`.
 
 ## Documentation website
 

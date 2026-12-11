@@ -1,4 +1,5 @@
-export { scan } from './compiler.ts';
+export { createScanner, scan } from './compiler.ts';
+export type { Scanner } from './compiler.ts';
 export { usages, findings } from './query.ts';
 export { markdown, summary, usageText, callGraphText } from './report.ts';
 export type {
