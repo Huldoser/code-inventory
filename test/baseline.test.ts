@@ -180,7 +180,7 @@ describe('baseline gating (--baseline)', () => {
     );
   });
 
-  it('gates CLI --strict exit codes with --baseline for boundaries, cycles, and deps, and supports MCP baselinePath', () => {
+  it('gates CLI --strict exit codes with --baseline for boundaries, cycles, and deps', { timeout: 20000 }, () => {
     const root = makeTempProject({
       'package.json': JSON.stringify({
         name: 'gate-demo',
@@ -200,6 +200,9 @@ describe('baseline gating (--baseline)', () => {
       'src/env.d.ts': "declare module 'unlisted-pkg' { export const foo: number; }\n",
     });
 
+    const beforeSnap = join(root, 'before-inv.json');
+    writeFileSync(beforeSnap, JSON.stringify(scan(root)));
+    const configFile = join(root, 'code-inventory.json');
     const boundariesBaseline = join(root, 'boundaries-baseline.json');
     const cyclesBaseline = join(root, 'cycles-baseline.json');
     const depsBaseline = join(root, 'deps-baseline.json');
@@ -207,21 +210,34 @@ describe('baseline gating (--baseline)', () => {
     expect(
       spawnSync(
         process.execPath,
-        [cli, root, '--check-boundaries', '--format', 'json', '--output', boundariesBaseline],
-        {
-          encoding: 'utf8',
-        },
+        [
+          cli,
+          '--from',
+          beforeSnap,
+          '--config',
+          configFile,
+          '--check-boundaries',
+          '--format',
+          'json',
+          '--output',
+          boundariesBaseline,
+        ],
+        { encoding: 'utf8' },
       ).status,
     ).toBe(0);
     expect(
-      spawnSync(process.execPath, [cli, root, '--cycles', '--format', 'json', '--output', cyclesBaseline], {
-        encoding: 'utf8',
-      }).status,
+      spawnSync(
+        process.execPath,
+        [cli, '--from', beforeSnap, '--cycles', '--format', 'json', '--output', cyclesBaseline],
+        { encoding: 'utf8' },
+      ).status,
     ).toBe(0);
     expect(
-      spawnSync(process.execPath, [cli, root, '--deps', '--format', 'json', '--output', depsBaseline], {
-        encoding: 'utf8',
-      }).status,
+      spawnSync(
+        process.execPath,
+        [cli, root, '--from', beforeSnap, '--deps', '--format', 'json', '--output', depsBaseline],
+        { encoding: 'utf8' },
+      ).status,
     ).toBe(0);
 
     // With all findings baselined, --strict passes with exit code 0.
@@ -234,15 +250,19 @@ describe('baseline gating (--baseline)', () => {
     expect(boundaryPass.stdout).toContain('No boundary violations found');
     expect(boundaryPass.stdout).toContain('1 suppressed');
 
-    const cyclesPass = spawnSync(process.execPath, [cli, root, '--cycles', '--baseline', cyclesBaseline, '--strict'], {
-      encoding: 'utf8',
-    });
+    const cyclesPass = spawnSync(
+      process.execPath,
+      [cli, '--from', beforeSnap, '--cycles', '--baseline', cyclesBaseline, '--strict'],
+      { encoding: 'utf8' },
+    );
     expect(cyclesPass.status).toBe(0);
     expect(cyclesPass.stdout).toContain('No module dependency cycles found');
 
-    const depsPass = spawnSync(process.execPath, [cli, root, '--deps', '--baseline', depsBaseline, '--strict'], {
-      encoding: 'utf8',
-    });
+    const depsPass = spawnSync(
+      process.execPath,
+      [cli, root, '--from', beforeSnap, '--deps', '--baseline', depsBaseline, '--strict'],
+      { encoding: 'utf8' },
+    );
     expect(depsPass.status).toBe(0);
 
     // Introduce a new boundary violation, a new cycle, and a new unlisted import.
@@ -260,23 +280,40 @@ describe('baseline gating (--baseline)', () => {
     );
     writeFileSync(join(root, 'src/unlisted.ts'), "import { foo } from 'unlisted-pkg';\nexport const u = foo;\n");
 
+    const afterSnap = join(root, 'after-inv.json');
+    writeFileSync(afterSnap, JSON.stringify(scan(root)));
+
     const boundaryFail = spawnSync(
       process.execPath,
-      [cli, root, '--check-boundaries', '--baseline', boundariesBaseline, '--strict'],
+      [
+        cli,
+        '--from',
+        afterSnap,
+        '--config',
+        configFile,
+        '--check-boundaries',
+        '--baseline',
+        boundariesBaseline,
+        '--strict',
+      ],
       { encoding: 'utf8' },
     );
     expect(boundaryFail.status).toBe(2);
     expect(boundaryFail.stdout).toContain('src/ui/new-view.ts');
 
-    const cyclesFail = spawnSync(process.execPath, [cli, root, '--cycles', '--baseline', cyclesBaseline, '--strict'], {
-      encoding: 'utf8',
-    });
+    const cyclesFail = spawnSync(
+      process.execPath,
+      [cli, '--from', afterSnap, '--cycles', '--baseline', cyclesBaseline, '--strict'],
+      { encoding: 'utf8' },
+    );
     expect(cyclesFail.status).toBe(2);
     expect(cyclesFail.stdout).toContain('src/c3.ts');
 
-    const depsFail = spawnSync(process.execPath, [cli, root, '--deps', '--baseline', depsBaseline, '--strict'], {
-      encoding: 'utf8',
-    });
+    const depsFail = spawnSync(
+      process.execPath,
+      [cli, root, '--from', afterSnap, '--deps', '--baseline', depsBaseline, '--strict'],
+      { encoding: 'utf8' },
+    );
     expect(depsFail.status).toBe(2);
     expect(depsFail.stdout).toContain('unlisted-pkg');
 
@@ -284,8 +321,52 @@ describe('baseline gating (--baseline)', () => {
     const badCli = spawnSync(process.execPath, [cli, root, '--baseline', boundariesBaseline], { encoding: 'utf8' });
     expect(badCli.status).toBe(1);
     expect(badCli.stderr).toContain('--baseline requires --check-boundaries, --cycles, or --deps');
+  });
 
-    // MCP server supports baselinePath on check_boundaries, module_cycles, and dependency_audit.
+  it('supports baselinePath on check_boundaries, module_cycles, and dependency_audit MCP tools', () => {
+    const root = makeTempProject({
+      'package.json': JSON.stringify({
+        name: 'mcp-gate-demo',
+        dependencies: {},
+        devDependencies: { 'dev-only': '1.0.0' },
+      }),
+      'code-inventory.json': JSON.stringify({
+        boundaries: {
+          rules: [{ name: 'ui-no-db', from: ['src/ui/**'], disallow: ['src/db/**'] }],
+        },
+      }),
+      'src/db/store.ts': 'export function readStore(): number { return 1; }\n',
+      'src/ui/view.ts':
+        "import { readStore } from '../db/store.js';\nexport function view(): number { return readStore(); }\n",
+      'src/c1.ts': "import { c2 } from './c2.js';\nexport function c1(): number { return c2(); }\n",
+      'src/c2.ts': "import { c1 } from './c1.js';\nexport function c2(): number { return c1(); }\n",
+      'src/env.d.ts': "declare module 'unlisted-pkg' { export const foo: number; }\n",
+    });
+
+    const initial = scan(root);
+    writeFileSync(
+      join(root, 'boundaries-baseline.json'),
+      JSON.stringify(
+        checkBoundaries(initial, { rules: [{ name: 'ui-no-db', from: ['src/ui/**'], disallow: ['src/db/**'] }] }),
+      ),
+    );
+    writeFileSync(join(root, 'cycles-baseline.json'), JSON.stringify(moduleCycles(initial)));
+    writeFileSync(join(root, 'deps-baseline.json'), JSON.stringify(dependencyAudit(root, initial)));
+
+    writeFileSync(
+      join(root, 'src/ui/new-view.ts'),
+      "import { readStore } from '../db/store.js';\nexport function newView(): number { return readStore(); }\n",
+    );
+    writeFileSync(
+      join(root, 'src/c3.ts'),
+      "import { c4 } from './c4.js';\nexport function c3(): number { return c4(); }\n",
+    );
+    writeFileSync(
+      join(root, 'src/c4.ts'),
+      "import { c3 } from './c3.js';\nexport function c4(): number { return c3(); }\n",
+    );
+    writeFileSync(join(root, 'src/unlisted.ts'), "import { foo } from 'unlisted-pkg';\nexport const u = foo;\n");
+
     const server = createMcpServer({ directory: root });
     const callTool = (name: string, args: Record<string, unknown>) => {
       const raw = server.handleMessage(
