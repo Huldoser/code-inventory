@@ -12,6 +12,7 @@ import { dependencyAudit } from './deps.ts';
 import { diffInventories } from './diff.ts';
 import { compare } from './discovery.ts';
 import type { Finding, Inventory, Scope, SymbolKind } from './model.ts';
+import { FRAMEWORK_PRESETS, frameworkEntries } from './framework-entries.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
 import { packageEntries, workspaceEntries } from './package-entries.ts';
 import type { ScanOptions } from './projects.ts';
@@ -124,6 +125,11 @@ const ENTRY_PROPERTIES: Record<string, JsonSchema> = {
   nextApp: {
     type: 'boolean',
     description: 'Select Next.js App Router convention files and callable framework exports.',
+  },
+  presets: {
+    type: 'array',
+    items: { type: 'string', enum: FRAMEWORK_PRESETS },
+    description: 'Named framework entry presets (vite, vitest, react-router, sveltekit, astro, next-pages, next-app).',
   },
 };
 
@@ -573,6 +579,7 @@ function runReachabilityQuery(
   const workspaceEntriesArg = optionalBoolean(args, 'workspaceEntries');
   const nextRoutesArg = optionalBoolean(args, 'nextRoutes');
   const nextAppArg = optionalBoolean(args, 'nextApp');
+  const presetsArg = optionalStringArray(args, 'presets');
 
   const hasFileEntryArg = Boolean(
     (entriesArg && entriesArg.length > 0) ||
@@ -580,7 +587,8 @@ function runReachabilityQuery(
     packageEntriesArg ||
     workspaceEntriesArg ||
     nextRoutesArg ||
-    nextAppArg,
+    nextAppArg ||
+    (presetsArg && presetsArg.length > 0),
   );
   const hasEntrySelectingArg = hasFileEntryArg || Boolean(entrySymbolsArg && entrySymbolsArg.length > 0);
 
@@ -591,6 +599,7 @@ function runReachabilityQuery(
   const useWorkspaceEntries = hasEntrySelectingArg ? Boolean(workspaceEntriesArg) : Boolean(config?.workspaceEntries);
   const useNextRoutes = hasEntrySelectingArg ? Boolean(nextRoutesArg) : Boolean(config?.nextRoutes);
   const useNextApp = hasEntrySelectingArg ? Boolean(nextAppArg) : Boolean(config?.nextApp);
+  const effectivePresets = hasEntrySelectingArg ? (presetsArg ?? []) : (config?.presets ?? []);
   const useEntryExports =
     entryExportsArg !== undefined
       ? entryExportsArg
@@ -602,16 +611,20 @@ function runReachabilityQuery(
   const origins = useWorkspaceEntries ? workspaceEntries(directory, inventory) : [];
   const routes = useNextRoutes ? nextRouteEntries(inventory) : { files: [], symbols: [] };
   const nextApp = useNextApp ? nextAppEntries(inventory) : { files: [], symbols: [] };
+  const presetEntries = effectivePresets.length
+    ? frameworkEntries(directory, inventory, effectivePresets)
+    : { files: [], symbols: [] };
   const allEntries = [
     ...origins.map((origin) => origin.file),
     ...routes.files,
     ...nextApp.files,
+    ...presetEntries.files,
     ...effectiveEntries,
     ...(usePackageEntries ? packageEntries(directory, inventory) : []),
   ];
   const report = reachability(inventory, allEntries, {
     entryGlobs: effectiveEntryGlobs,
-    entrySymbols: [...effectiveEntrySymbols, ...routes.symbols, ...nextApp.symbols],
+    entrySymbols: [...effectiveEntrySymbols, ...routes.symbols, ...nextApp.symbols, ...presetEntries.symbols],
     entryExports: useEntryExports,
     includeReads: useIncludeReads,
   });

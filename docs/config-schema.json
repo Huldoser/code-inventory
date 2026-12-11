@@ -80,6 +80,14 @@
       "type": "boolean",
       "description": "Select Next.js App Router convention files and directly resolved callable framework exports."
     },
+    "presets": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["vite", "vitest", "react-router", "sveltekit", "astro", "next-pages", "next-app"]
+      },
+      "description": "Named framework entry presets (vite, vitest, react-router, sveltekit, astro, next-pages, next-app)."
+    },
     "skipTypecheck": {
       "type": "boolean",
       "description": "Skip TypeScript semantic type checking for faster scans; marks the report partial with a typecheck-skipped diagnostic."

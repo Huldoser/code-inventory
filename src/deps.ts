@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { posix, resolve } from 'node:path';
 import picomatch from 'picomatch/posix.js';
+import ts from 'typescript';
 import type { BaselineSummary } from './baseline.ts';
 import { compare, discover, portablePath, scopeOf } from './discovery.ts';
 import type { Inventory, Location, Scope } from './model.ts';
@@ -30,12 +31,19 @@ export interface DeclaredDependencyWithoutImports {
   section: 'dependencies' | 'devDependencies' | 'optionalDependencies';
 }
 
+export interface ExternalDependencyReference {
+  name: string;
+  section: 'dependencies' | 'devDependencies' | 'optionalDependencies';
+  sources: string[];
+}
+
 export interface PackageDependencyAudit {
   manifest: string;
   name: string | null;
   unlisted: UnlistedDependency[];
   devInProduction: DevInProductionDependency[];
   noStaticImports: DeclaredDependencyWithoutImports[];
+  referencedOutsideImports?: ExternalDependencyReference[];
 }
 
 export interface DependencyAuditReport {
@@ -50,9 +58,42 @@ export interface DependencyAuditReport {
 }
 
 const LIMITATIONS = [
-  'Static import evidence only; CLI binaries, build/lint plugins, config scripts, peer consumers, and runtime-loaded packages may use dependencies without static source imports.',
+  'Static import, package.json script, and config evidence only; peer consumers, dynamic plugins, and runtime-loaded packages may use dependencies outside static analysis.',
   'Dynamic non-literal imports and require() calls cannot be mapped to package names.',
 ];
+
+const WELL_KNOWN_BINARIES: Record<string, readonly string[]> = {
+  tsc: ['typescript'],
+  tsc6: ['typescript'],
+  tsserver: ['typescript'],
+  changeset: ['@changesets/cli'],
+  depcruise: ['dependency-cruiser'],
+  'svelte-kit': ['@sveltejs/kit'],
+  'react-router': ['@react-router/dev'],
+  remix: ['@remix-run/dev'],
+  playwright: ['@playwright/test', 'playwright'],
+  biome: ['@biomejs/biome'],
+  oxlint: ['oxlint'],
+  eslint: ['eslint'],
+  prettier: ['prettier'],
+  vitest: ['vitest'],
+  vite: ['vite'],
+  jest: ['jest'],
+  next: ['next'],
+  astro: ['astro'],
+  nuxt: ['nuxt'],
+  turbo: ['turbo'],
+  knip: ['knip'],
+  tsx: ['tsx'],
+  'ts-node': ['ts-node'],
+  'tsc-alias': ['tsc-alias'],
+  storybook: ['storybook'],
+};
+
+const JS_CONFIG_PATTERN =
+  /^(?:eslint|vitest|vite|prettier|postcss|tailwind|next|astro|svelte|react-router|jest|playwright|babel|rollup|tsup|webpack|tsdown)\.config\.[cm]?[jt]s$/;
+
+const SCRIPT_WRAPPERS = new Set(['npx', 'pnpx', 'bunx', 'cross-env', 'env', 'exec']);
 
 interface ParsedManifest {
   manifest: string;
@@ -62,11 +103,22 @@ interface ParsedManifest {
   devDependencies: Set<string>;
   peerDependencies: Set<string>;
   optionalDependencies: Set<string>;
+  scripts: Record<string, string>;
+  raw: Record<string, unknown>;
 }
 
 function depKeys(record: unknown): Set<string> {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return new Set();
   return new Set(Object.keys(record as Record<string, unknown>));
+}
+
+function readScripts(record: unknown): Record<string, string> {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return {};
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(record as Record<string, unknown>)) {
+    if (typeof value === 'string') result[key] = value;
+  }
+  return result;
 }
 
 function readManifest(directory: string, manifestPath: string): ParsedManifest {
@@ -80,6 +132,8 @@ function readManifest(directory: string, manifestPath: string): ParsedManifest {
     devDependencies: depKeys(raw.devDependencies),
     peerDependencies: depKeys(raw.peerDependencies),
     optionalDependencies: depKeys(raw.optionalDependencies),
+    scripts: readScripts(raw.scripts),
+    raw,
   };
 }
 
@@ -170,6 +224,254 @@ function typesPackageFor(name: string): string {
     return `@types/${scope}__${pkg}`;
   }
   return `@types/${name}`;
+}
+
+function addEvidence(map: Map<string, Set<string>>, pkgName: string, source: string): void {
+  const existing = map.get(pkgName);
+  if (existing) existing.add(source);
+  else map.set(pkgName, new Set([source]));
+}
+
+function buildBinaryMap(directory: string, packageDir: string, declared: Set<string>): Map<string, Set<string>> {
+  const bins = new Map<string, Set<string>>();
+  const mapBin = (binName: string, pkgName: string) => {
+    const existing = bins.get(binName);
+    if (existing) existing.add(pkgName);
+    else bins.set(binName, new Set([pkgName]));
+  };
+
+  for (const pkgName of declared) {
+    const unscoped = pkgName.startsWith('@') ? (pkgName.split('/')[1] ?? '') : pkgName;
+    if (unscoped) mapBin(unscoped, pkgName);
+    for (const nodeModulesRoot of [packageDir, directory]) {
+      const pkgJsonPath = resolve(nodeModulesRoot, 'node_modules', ...pkgName.split('/'), 'package.json');
+      if (!existsSync(pkgJsonPath)) continue;
+      try {
+        const parsed = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as { bin?: unknown };
+        if (typeof parsed.bin === 'string' && unscoped) {
+          mapBin(unscoped, pkgName);
+        } else if (parsed.bin && typeof parsed.bin === 'object' && !Array.isArray(parsed.bin)) {
+          for (const binKey of Object.keys(parsed.bin as Record<string, unknown>)) {
+            if (binKey) mapBin(binKey, pkgName);
+          }
+        }
+        break;
+      } catch {
+        // Ignore unreadable dependency manifests.
+      }
+    }
+  }
+
+  for (const [binName, packages] of Object.entries(WELL_KNOWN_BINARIES)) {
+    for (const pkgName of packages) {
+      if (declared.has(pkgName)) mapBin(binName, pkgName);
+    }
+  }
+  return bins;
+}
+
+function extractCommandNames(script: string): string[] {
+  const commands: string[] = [];
+  const segments = script.split(/(?:&&|\|\||[;|\r\n]+)/);
+  for (const segment of segments) {
+    const rawTokens = segment.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g);
+    if (!rawTokens) continue;
+    const tokens = rawTokens.map((token) => token.replace(/^["']|["']$/g, ''));
+    let i = 0;
+    while (i < tokens.length) {
+      const token = tokens[i]!;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
+        i++;
+        continue;
+      }
+      if (SCRIPT_WRAPPERS.has(token)) {
+        i++;
+        while (i < tokens.length && tokens[i]!.startsWith('-')) i++;
+        continue;
+      }
+      if ((token === 'npm' || token === 'pnpm' || token === 'yarn') && tokens[i + 1] === 'exec') {
+        i += 2;
+        while (i < tokens.length && tokens[i]!.startsWith('-')) i++;
+        continue;
+      }
+      if (token === '--') {
+        i++;
+        continue;
+      }
+      const base = token.replace(/^.*[/\\]/, '');
+      if (base && !base.startsWith('-')) commands.push(base);
+      break;
+    }
+  }
+  return commands;
+}
+
+function collectScriptAndConfigEvidence(
+  directory: string,
+  manifest: ParsedManifest,
+  declared: Set<string>,
+): Map<string, Set<string>> {
+  const evidence = new Map<string, Set<string>>();
+  if (!declared.size) return evidence;
+
+  const packageDir = manifest.member ? resolve(directory, manifest.member) : directory;
+  const relPrefix = manifest.member ? `${manifest.member}/` : '';
+  const binMap = buildBinaryMap(directory, packageDir, declared);
+
+  const matchCommandString = (commandText: string, source: string) => {
+    for (const cmd of extractCommandNames(commandText)) {
+      const matched = binMap.get(cmd);
+      if (!matched) continue;
+      for (const pkgName of matched) addEvidence(evidence, pkgName, source);
+    }
+  };
+
+  for (const [scriptName, scriptBody] of Object.entries(manifest.scripts)) {
+    matchCommandString(scriptBody, `script:${scriptName}`);
+  }
+
+  // package.json#lint-staged commands
+  const lintStaged = manifest.raw['lint-staged'];
+  if (lintStaged && typeof lintStaged === 'object' && !Array.isArray(lintStaged)) {
+    for (const value of Object.values(lintStaged as Record<string, unknown>)) {
+      const cmds = typeof value === 'string' ? [value] : Array.isArray(value) ? value : [];
+      for (const cmd of cmds) {
+        if (typeof cmd === 'string') matchCommandString(cmd, `${manifest.manifest}:lint-staged`);
+      }
+    }
+  }
+
+  // package.json#prettier plugins
+  const prettierInline = manifest.raw.prettier;
+  if (prettierInline && typeof prettierInline === 'object' && !Array.isArray(prettierInline)) {
+    const plugins = (prettierInline as { plugins?: unknown }).plugins;
+    if (Array.isArray(plugins)) {
+      for (const plugin of plugins) {
+        if (typeof plugin !== 'string') continue;
+        const { name } = packageNameOf(plugin);
+        if (name && declared.has(name)) addEvidence(evidence, name, `${manifest.manifest}:prettier`);
+      }
+    }
+  }
+
+  // package.json#eslintConfig
+  const eslintInline = manifest.raw.eslintConfig;
+  if (eslintInline && typeof eslintInline === 'object' && !Array.isArray(eslintInline)) {
+    const cfg = eslintInline as { extends?: unknown; plugins?: unknown; parser?: unknown };
+    if (typeof cfg.parser === 'string') {
+      const { name } = packageNameOf(cfg.parser);
+      if (name && declared.has(name)) addEvidence(evidence, name, `${manifest.manifest}:eslintConfig`);
+    }
+    const exts = typeof cfg.extends === 'string' ? [cfg.extends] : Array.isArray(cfg.extends) ? cfg.extends : [];
+    for (const ext of exts) {
+      if (typeof ext !== 'string') continue;
+      const { name } = packageNameOf(ext.replace(/^plugin:/, ''));
+      if (name && declared.has(name)) addEvidence(evidence, name, `${manifest.manifest}:eslintConfig`);
+      const prefixed = `eslint-config-${ext}`;
+      if (declared.has(prefixed)) addEvidence(evidence, prefixed, `${manifest.manifest}:eslintConfig`);
+    }
+    if (Array.isArray(cfg.plugins)) {
+      for (const plugin of cfg.plugins) {
+        if (typeof plugin !== 'string') continue;
+        const candidates = plugin.startsWith('@')
+          ? [plugin, `${plugin}/eslint-plugin`]
+          : [plugin, `eslint-plugin-${plugin}`];
+        for (const candidate of candidates) {
+          if (declared.has(candidate)) addEvidence(evidence, candidate, `${manifest.manifest}:eslintConfig`);
+        }
+      }
+    }
+  }
+
+  // Root/package directory config files (JS/TS configs, tsconfig*.json, .prettierrc*, .changeset/config.json)
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(packageDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .sort(compare);
+  } catch {
+    entries = [];
+  }
+
+  for (const name of entries) {
+    const fullPath = resolve(packageDir, name);
+    const relPath = `${relPrefix}${name}`;
+    if (JS_CONFIG_PATTERN.test(name)) {
+      try {
+        const info = ts.preProcessFile(readFileSync(fullPath, 'utf8'), true, true);
+        for (const imported of info.importedFiles) {
+          const { name: pkgName } = packageNameOf(imported.fileName);
+          if (pkgName && declared.has(pkgName)) addEvidence(evidence, pkgName, relPath);
+        }
+      } catch {
+        // Ignore unreadable config files.
+      }
+      continue;
+    }
+    if (/^(?:ts|js)config(?:\.[^.]+)?\.json$/.test(name)) {
+      try {
+        const parsed = ts.readConfigFile(fullPath, (p) => readFileSync(p, 'utf8'));
+        const cfg = parsed.config as { extends?: unknown; compilerOptions?: { types?: unknown } } | undefined;
+        if (!cfg || typeof cfg !== 'object') continue;
+        const exts = typeof cfg.extends === 'string' ? [cfg.extends] : Array.isArray(cfg.extends) ? cfg.extends : [];
+        for (const ext of exts) {
+          if (typeof ext !== 'string') continue;
+          const { name: pkgName } = packageNameOf(ext);
+          if (pkgName && declared.has(pkgName)) addEvidence(evidence, pkgName, `${relPath}:extends`);
+        }
+        const types = cfg.compilerOptions?.types;
+        if (Array.isArray(types)) {
+          for (const typeEntry of types) {
+            if (typeof typeEntry !== 'string') continue;
+            for (const candidate of [typeEntry, typesPackageFor(typeEntry)]) {
+              if (declared.has(candidate)) addEvidence(evidence, candidate, `${relPath}:types`);
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed tsconfig files.
+      }
+      continue;
+    }
+    if (name === '.prettierrc' || name === '.prettierrc.json') {
+      try {
+        const parsed = JSON.parse(readFileSync(fullPath, 'utf8')) as { plugins?: unknown };
+        if (Array.isArray(parsed.plugins)) {
+          for (const plugin of parsed.plugins) {
+            if (typeof plugin !== 'string') continue;
+            const { name: pkgName } = packageNameOf(plugin);
+            if (pkgName && declared.has(pkgName)) addEvidence(evidence, pkgName, `${relPath}:plugins`);
+          }
+        }
+      } catch {
+        // Ignore non-JSON .prettierrc files.
+      }
+    }
+  }
+
+  const changesetConfig = resolve(packageDir, '.changeset/config.json');
+  if (existsSync(changesetConfig)) {
+    try {
+      const parsed = JSON.parse(readFileSync(changesetConfig, 'utf8')) as { changelog?: unknown };
+      const changelogSpec =
+        typeof parsed.changelog === 'string'
+          ? parsed.changelog
+          : Array.isArray(parsed.changelog) && typeof parsed.changelog[0] === 'string'
+            ? parsed.changelog[0]
+            : null;
+      if (changelogSpec) {
+        const { name: pkgName } = packageNameOf(changelogSpec);
+        if (pkgName && declared.has(pkgName)) {
+          addEvidence(evidence, pkgName, `${relPrefix}.changeset/config.json:changelog`);
+        }
+      }
+    } catch {
+      // Ignore unreadable changeset config.
+    }
+  }
+
+  return evidence;
 }
 
 /**
@@ -286,7 +588,10 @@ export function dependencyAudit(directory: string, inventory: Inventory): Depend
       }
     }
 
+    const declaredAll = new Set<string>([...m.dependencies, ...m.optionalDependencies, ...m.devDependencies]);
+    const externalEvidence = collectScriptAndConfigEvidence(directory, m, declaredAll);
     const noStaticImports: DeclaredDependencyWithoutImports[] = [];
+    const referencedOutsideImports: ExternalDependencyReference[] = [];
     const sections: readonly ('dependencies' | 'devDependencies' | 'optionalDependencies')[] = [
       'dependencies',
       'optionalDependencies',
@@ -295,10 +600,16 @@ export function dependencyAudit(directory: string, inventory: Inventory): Depend
     for (const section of sections) {
       for (const name of [...m[section]].sort(compare)) {
         if (usedNames.has(name) || usedTypes.has(name)) continue;
+        const sources = externalEvidence.get(name);
+        if (sources?.size) {
+          referencedOutsideImports.push({ name, section, sources: [...sources].sort(compare) });
+          continue;
+        }
         noStaticImports.push({ name, section });
       }
     }
     noStaticImports.sort((a, b) => compare(a.section, b.section) || compare(a.name, b.name));
+    referencedOutsideImports.sort((a, b) => compare(a.section, b.section) || compare(a.name, b.name));
 
     packages.push({
       manifest: m.manifest,
@@ -306,6 +617,7 @@ export function dependencyAudit(directory: string, inventory: Inventory): Depend
       unlisted,
       devInProduction,
       noStaticImports,
+      ...(referencedOutsideImports.length ? { referencedOutsideImports } : {}),
     });
   }
 
@@ -326,7 +638,12 @@ export function depsText(report: DependencyAuditReport): string {
   for (const pkg of report.packages) {
     const title = pkg.name ? `${pkg.manifest} (${pkg.name})` : pkg.manifest;
     lines.push(title);
-    if (!pkg.unlisted.length && !pkg.devInProduction.length && !pkg.noStaticImports.length) {
+    if (
+      !pkg.unlisted.length &&
+      !pkg.devInProduction.length &&
+      !pkg.noStaticImports.length &&
+      !pkg.referencedOutsideImports?.length
+    ) {
       lines.push('  No dependency findings.');
       continue;
     }
@@ -352,6 +669,12 @@ export function depsText(report: DependencyAuditReport): string {
       lines.push('  Declared with no static source imports found:');
       for (const item of pkg.noStaticImports) {
         lines.push(`    - ${item.name} [${item.section}]`);
+      }
+    }
+    if (pkg.referencedOutsideImports?.length) {
+      lines.push('  Referenced in scripts or config (no static source imports):');
+      for (const item of pkg.referencedOutsideImports) {
+        lines.push(`    - ${item.name} [${item.section}] (${item.sources.join(', ')})`);
       }
     }
   }
@@ -381,7 +704,12 @@ export function depsMarkdown(report: DependencyAuditReport): string {
       ? `${escapeMarkdown(pkg.manifest)} (${escapeMarkdown(pkg.name)})`
       : escapeMarkdown(pkg.manifest);
     lines.push(`## ${title}`, '');
-    if (!pkg.unlisted.length && !pkg.devInProduction.length && !pkg.noStaticImports.length) {
+    if (
+      !pkg.unlisted.length &&
+      !pkg.devInProduction.length &&
+      !pkg.noStaticImports.length &&
+      !pkg.referencedOutsideImports?.length
+    ) {
       lines.push('No dependency findings.', '');
       continue;
     }
@@ -405,6 +733,13 @@ export function depsMarkdown(report: DependencyAuditReport): string {
       lines.push('### Declared with no static source imports found', '');
       for (const item of pkg.noStaticImports) {
         lines.push(`- ${escapeMarkdown(item.name)} (${item.section})`);
+      }
+      lines.push('');
+    }
+    if (pkg.referencedOutsideImports?.length) {
+      lines.push('### Referenced in scripts or config', '');
+      for (const item of pkg.referencedOutsideImports) {
+        lines.push(`- ${escapeMarkdown(item.name)} (${item.section}): ${item.sources.map(escapeMarkdown).join(', ')}`);
       }
       lines.push('');
     }
