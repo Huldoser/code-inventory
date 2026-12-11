@@ -102,12 +102,13 @@ async function runMcpCli(args: string[]): Promise<void> {
       tooling: { type: 'string', multiple: true },
       production: { type: 'string', multiple: true },
       'skip-typecheck': { type: 'boolean' },
+      watch: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]\n' +
+      'Usage: code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--watch]\n' +
         'Start a read-only Model Context Protocol (MCP) server over stdio.\n',
     );
     return;
@@ -133,6 +134,7 @@ async function runMcpCli(args: string[]): Promise<void> {
     directory,
     ...(values.config !== undefined ? { configPath: values.config } : {}),
     ...(values['no-config'] ? { noConfig: true } : {}),
+    ...(values.watch ? { watch: true } : {}),
     scanOptions,
   });
 }
@@ -184,7 +186,7 @@ async function main(): Promise<void> {
   if (values.help) {
     process.stdout.write(
       'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--check-boundaries] [--deps] [--baseline report-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot|sarif] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
-        '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]\n',
+        '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--watch]\n',
     );
     return;
   }

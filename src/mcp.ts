@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, watch as fsWatch, type FSWatcher } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import manifest from '../package.json' with { type: 'json' };
 import { filterBoundariesBaseline, filterCyclesBaseline, filterDepsBaseline, loadBaselineReport } from './baseline.ts';
 import { checkBoundaries, type BoundariesConfig, type BoundaryRule } from './boundaries.ts';
 import { callees, callers } from './call-graph.ts';
 import { changeImpact } from './change-impact.ts';
-import { scan } from './compiler.ts';
+import { createScanner, type Scanner } from './compiler.ts';
 import { loadConfig, type ProjectConfig } from './config.ts';
 import { moduleCycles, moduleGraphDot, moduleGraphMermaid } from './cycles.ts';
 import { dependencyAudit } from './deps.ts';
@@ -44,10 +44,14 @@ export interface McpServerOptions {
   config?: ProjectConfig | null;
   configPath?: string;
   noConfig?: boolean;
+  /** Watch analyzed directories for file changes and mark cached snapshots dirty for automatic incremental refresh. */
+  watch?: boolean;
 }
 
 export interface McpServer {
   handleMessage(rawLine: string): string | null;
+  /** Release any active filesystem watchers created when `watch` is enabled. */
+  close(): void;
 }
 
 interface JsonSchema {
@@ -615,7 +619,52 @@ function runReachabilityQuery(
   return report;
 }
 
-/** Create an in-process read-only MCP JSON-RPC 2.0 server with in-memory inventory caching. */
+const WATCH_EXCLUDED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.next', '.nuxt', '.output']);
+
+function isIgnoredWatchPath(filename: string | Buffer | null | undefined): boolean {
+  if (!filename) return false;
+  const normalized = String(filename).replaceAll('\\', '/');
+  return normalized.split('/').some((segment) => WATCH_EXCLUDED_DIRS.has(segment));
+}
+
+function attachDirectoryWatchers(directory: string, onChange: (filename: string | null) => void): FSWatcher[] {
+  const watchers: FSWatcher[] = [];
+  const handle = (_eventType: string, filename: string | Buffer | null) => {
+    if (isIgnoredWatchPath(filename)) return;
+    onChange(filename ? String(filename).replaceAll('\\', '/') : null);
+  };
+  try {
+    const watcher = fsWatch(directory, { recursive: true, persistent: false }, handle);
+    watcher.on('error', () => {
+      // Ignore transient watcher errors (e.g. deleted directory during shutdown).
+    });
+    watchers.push(watcher);
+    return watchers;
+  } catch {
+    // Fallback for platforms without recursive fs.watch: watch each non-excluded directory directly.
+  }
+  const stack = [directory];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    try {
+      const watcher = fsWatch(current, { persistent: false }, handle);
+      watcher.on('error', () => {
+        // Ignore transient watcher errors.
+      });
+      watchers.push(watcher);
+      for (const entry of readdirSync(current, { withFileTypes: true })) {
+        if (entry.isDirectory() && !WATCH_EXCLUDED_DIRS.has(entry.name)) {
+          stack.push(resolve(current, entry.name));
+        }
+      }
+    } catch {
+      // Ignore unreadable directories.
+    }
+  }
+  return watchers;
+}
+
+/** Create an in-process read-only MCP JSON-RPC 2.0 server with incremental snapshot caching and optional file watching. */
 export function createMcpServer(options: McpServerOptions = {}): McpServer {
   const defaultRoot = resolve(options.directory ?? '.');
   const explicitConfigPath =
@@ -632,15 +681,77 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
           ? (loadConfig(defaultRoot, explicitConfigPath)?.config ?? null)
           : (loadConfig(defaultRoot)?.config ?? null);
   let defaultConfig: ProjectConfig | null = loadDefaultConfig();
+  let defaultConfigDirty = false;
 
-  const cache = new Map<string, Inventory>();
+  interface CachedSession {
+    directory: string;
+    scanner: Scanner;
+    inventory: Inventory;
+    dirty: boolean;
+  }
+
+  const sessions = new Map<string, CachedSession>();
+  const watchersByDir = new Map<string, FSWatcher[]>();
+  let explicitConfigWatcher: FSWatcher | null = null;
+  let closed = false;
+
+  function markDirectoryDirty(directory: string): void {
+    for (const session of sessions.values()) {
+      if (session.directory === directory) session.dirty = true;
+    }
+    if (directory === defaultRoot) {
+      defaultConfigDirty = true;
+    }
+  }
+
+  function ensureWatched(directory: string): void {
+    if (!options.watch || closed || watchersByDir.has(directory)) return;
+    if (!existsSync(directory)) return;
+    const watchers = attachDirectoryWatchers(directory, () => {
+      markDirectoryDirty(directory);
+    });
+    watchersByDir.set(directory, watchers);
+  }
+
+  if (options.watch) {
+    ensureWatched(defaultRoot);
+    if (explicitConfigPath && existsSync(dirname(explicitConfigPath))) {
+      try {
+        explicitConfigWatcher = fsWatch(dirname(explicitConfigPath), { persistent: false }, (_event, filename) => {
+          if (!filename || resolve(dirname(explicitConfigPath), String(filename)) === explicitConfigPath) {
+            markDirectoryDirty(defaultRoot);
+          }
+        });
+        explicitConfigWatcher.on('error', () => {
+          // Ignore transient watcher errors.
+        });
+      } catch {
+        // Ignore if explicit config parent directory cannot be watched.
+      }
+    }
+  }
+
+  function close(): void {
+    if (closed) return;
+    closed = true;
+    for (const watchers of watchersByDir.values()) {
+      for (const watcher of watchers) watcher.close();
+    }
+    watchersByDir.clear();
+    if (explicitConfigWatcher) {
+      explicitConfigWatcher.close();
+      explicitConfigWatcher = null;
+    }
+  }
 
   function getSnapshot(directoryArg?: string, refresh = false) {
     const targetDir = directoryArg !== undefined ? resolve(defaultRoot, directoryArg) : defaultRoot;
+    ensureWatched(targetDir);
     let config: ProjectConfig | null;
     if (targetDir === defaultRoot) {
-      if (refresh && options.config === undefined && !options.noConfig) {
+      if ((refresh || defaultConfigDirty) && options.config === undefined && !options.noConfig) {
         defaultConfig = loadDefaultConfig();
+        defaultConfigDirty = false;
       }
       config = defaultConfig;
     } else {
@@ -648,12 +759,13 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     }
     const effectiveScanOptions = mergeScanOptions(config, options.scanOptions);
     const cacheKey = `${targetDir}\0${JSON.stringify(effectiveScanOptions)}`;
-    if (!refresh) {
-      const cached = cache.get(cacheKey);
-      if (cached) return { directory: targetDir, config, inventory: cached };
+    const existing = sessions.get(cacheKey);
+    if (existing && !refresh && !existing.dirty) {
+      return { directory: targetDir, config, inventory: existing.inventory };
     }
-    const inventory = scan(targetDir, effectiveScanOptions);
-    cache.set(cacheKey, inventory);
+    const scanner = existing?.scanner ?? createScanner(targetDir, effectiveScanOptions);
+    const inventory = scanner.scan();
+    sessions.set(cacheKey, { directory: targetDir, scanner, inventory, dirty: false });
     return { directory: targetDir, config, inventory };
   }
 
@@ -1079,7 +1191,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     }
   }
 
-  return { handleMessage };
+  return { handleMessage, close };
 }
 
 /** Attach an MCP server to process.stdin / process.stdout using newline-delimited JSON-RPC 2.0. */
@@ -1095,7 +1207,10 @@ export function runMcpStdio(options: McpServerOptions = {}): void {
   };
 
   process.stdout.on('error', (error: NodeJS.ErrnoException) => {
-    if (error.code === 'EPIPE') return;
+    if (error.code === 'EPIPE') {
+      server.close();
+      return;
+    }
     throw error;
   });
 
@@ -1115,6 +1230,10 @@ export function runMcpStdio(options: McpServerOptions = {}): void {
     if (trailing.trim().length > 0) {
       emit(trailing);
     }
+    server.close();
+  });
+  process.stdin.on('close', () => {
+    server.close();
   });
   process.stdin.resume();
 }
