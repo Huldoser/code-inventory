@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { filterBoundariesBaseline, filterCyclesBaseline, filterDepsBaseline, loadBaselineReport } from './baseline.ts';
 import { boundariesMarkdown, boundariesText, checkBoundaries } from './boundaries.ts';
 import { callees, callers } from './call-graph.ts';
 import { changeImpact, changeImpactMarkdown, changeImpactText } from './change-impact.ts';
@@ -152,6 +153,7 @@ async function main(): Promise<void> {
       cycles: { type: 'boolean' },
       'check-boundaries': { type: 'boolean' },
       deps: { type: 'boolean' },
+      baseline: { type: 'string' },
       'workspace-entries': { type: 'boolean' },
       'next-routes': { type: 'boolean' },
       'next-app': { type: 'boolean' },
@@ -181,7 +183,7 @@ async function main(): Promise<void> {
   });
   if (values.help) {
     process.stdout.write(
-      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--check-boundaries] [--deps] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot|sarif] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
+      'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--check-boundaries] [--deps] [--baseline report-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot|sarif] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
         '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck]\n',
     );
     return;
@@ -313,6 +315,9 @@ async function main(): Promise<void> {
   }
   if (depsQuery && graphFormat) {
     throw new Error('--deps supports summary, markdown, json, and sarif formats.');
+  }
+  if (values.baseline !== undefined && !boundariesQuery && !cyclesQuery && !depsQuery) {
+    throw new Error('--baseline requires --check-boundaries, --cycles, or --deps.');
   }
   if (values.path !== undefined && values.symbol !== undefined) {
     throw new Error('Select either --path or --symbol.');
@@ -450,7 +455,11 @@ async function main(): Promise<void> {
           ? diffMarkdown(report)
           : diffText(report);
   } else if (boundariesQuery) {
-    const report = checkBoundaries(inventory, boundaryConfig!);
+    const rawReport = checkBoundaries(inventory, boundaryConfig!);
+    const report =
+      values.baseline !== undefined
+        ? filterBoundariesBaseline(rawReport, loadBaselineReport(values.baseline, 'boundary-report'))
+        : rawReport;
     if (report.violations.length > 0) strictFailure = true;
     output =
       values.format === 'json'
@@ -461,7 +470,17 @@ async function main(): Promise<void> {
             ? boundariesMarkdown(report)
             : boundariesText(report);
   } else if (depsQuery) {
-    const report = dependencyAudit(directory, inventory);
+    const rawReport = dependencyAudit(directory, inventory);
+    const report =
+      values.baseline !== undefined
+        ? filterDepsBaseline(rawReport, loadBaselineReport(values.baseline, 'dependency-audit'))
+        : rawReport;
+    if (
+      values.baseline !== undefined &&
+      report.packages.some((pkg) => pkg.unlisted.length > 0 || pkg.devInProduction.length > 0)
+    ) {
+      strictFailure = true;
+    }
     output =
       values.format === 'json'
         ? JSON.stringify(report, null, 2) + '\n'
@@ -471,7 +490,12 @@ async function main(): Promise<void> {
             ? depsMarkdown(report)
             : depsText(report);
   } else if (cyclesQuery) {
-    const report = moduleCycles(inventory);
+    const rawReport = moduleCycles(inventory);
+    const report =
+      values.baseline !== undefined
+        ? filterCyclesBaseline(rawReport, loadBaselineReport(values.baseline, 'module-cycles'))
+        : rawReport;
+    if (values.baseline !== undefined && report.cycles.length > 0) strictFailure = true;
     output =
       values.format === 'json'
         ? JSON.stringify(report, null, 2) + '\n'
@@ -480,9 +504,9 @@ async function main(): Promise<void> {
           : values.format === 'markdown'
             ? cyclesMarkdown(report)
             : values.format === 'mermaid'
-              ? moduleGraphMermaid(inventory, { cyclesOnly: true })
+              ? moduleGraphMermaid(inventory, { cyclesOnly: true, cyclesReport: report })
               : values.format === 'dot'
-                ? moduleGraphDot(inventory, { cyclesOnly: true })
+                ? moduleGraphDot(inventory, { cyclesOnly: true, cyclesReport: report })
                 : cyclesText(report);
   } else if (base !== undefined) {
     const report = changeImpact(directory, base, inventory);

@@ -45,6 +45,8 @@ export type {
   DevInProductionDependency,
   DeclaredDependencyWithoutImports,
 } from './deps.ts';
+export { filterBoundariesBaseline, filterCyclesBaseline, filterDepsBaseline, loadBaselineReport } from './baseline.ts';
+export type { BaselineReportKind, BaselineSummary } from './baseline.ts';
 export { inventorySarif, cyclesSarif, boundariesSarif, depsSarif } from './sarif.ts';
 export type { SarifLog, SarifRule, SarifResult, SarifLocation } from './sarif.ts';
 export { loadConfig } from './config.ts';

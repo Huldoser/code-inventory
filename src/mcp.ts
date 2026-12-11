@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import manifest from '../package.json' with { type: 'json' };
+import { filterBoundariesBaseline, filterCyclesBaseline, filterDepsBaseline, loadBaselineReport } from './baseline.ts';
 import { checkBoundaries, type BoundariesConfig, type BoundaryRule } from './boundaries.ts';
 import { callees, callers } from './call-graph.ts';
 import { changeImpact } from './change-impact.ts';
@@ -130,6 +131,11 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
+        baselinePath: {
+          type: 'string',
+          description:
+            'Optional path to a saved schemaVersion 1 dependency-audit JSON report to suppress existing findings.',
+        },
         ...COMMON_SCAN_PROPERTIES,
       },
     },
@@ -318,6 +324,11 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: 'boolean',
           description: 'Include explicit type-only module imports and re-exports when detecting cycles.',
         },
+        baselinePath: {
+          type: 'string',
+          description:
+            'Optional path to a saved schemaVersion 1 module-cycles JSON report to suppress existing cycles.',
+        },
         ...COMMON_SCAN_PROPERTIES,
       },
     },
@@ -353,6 +364,11 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: 'boolean',
           description: 'Include explicit type-only edges when checking noCycles.',
         },
+        baselinePath: {
+          type: 'string',
+          description:
+            'Optional path to a saved schemaVersion 1 boundary-report JSON report to suppress existing violations.',
+        },
         ...COMMON_SCAN_PROPERTIES,
       },
     },
@@ -365,6 +381,11 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
+        baselinePath: {
+          type: 'string',
+          description:
+            'Optional path to a saved schemaVersion 1 dependency-audit JSON report to suppress existing findings.',
+        },
         ...COMMON_SCAN_PROPERTIES,
       },
     },
@@ -817,14 +838,19 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
 
       case 'module_cycles': {
         const includeTypeOnly = optionalBoolean(args, 'includeTypeOnly') ?? false;
+        const baselinePathArg = optionalString(args, 'baselinePath');
         const refresh = optionalBoolean(args, 'refresh') ?? false;
-        const { inventory } = getSnapshot(directoryArg, refresh);
-        return moduleCycles(inventory, { includeTypeOnly });
+        const { directory, inventory } = getSnapshot(directoryArg, refresh);
+        const report = moduleCycles(inventory, { includeTypeOnly });
+        return baselinePathArg !== undefined
+          ? filterCyclesBaseline(report, loadBaselineReport(resolve(directory, baselinePathArg), 'module-cycles'))
+          : report;
       }
 
       case 'check_boundaries': {
         const refresh = optionalBoolean(args, 'refresh') ?? false;
-        const { config, inventory } = getSnapshot(directoryArg, refresh);
+        const baselinePathArg = optionalString(args, 'baselinePath');
+        const { directory, config, inventory } = getSnapshot(directoryArg, refresh);
         const noCyclesArg = optionalBoolean(args, 'noCycles');
         const includeTypeOnlyCyclesArg = optionalBoolean(args, 'includeTypeOnlyCycles');
         let rulesArg: BoundaryRule[] | undefined;
@@ -870,13 +896,20 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         if (!effective.rules?.length && !effective.noCycles) {
           throw new Error('No boundary rules provided or configured in code-inventory.json.');
         }
-        return checkBoundaries(inventory, effective);
+        const report = checkBoundaries(inventory, effective);
+        return baselinePathArg !== undefined
+          ? filterBoundariesBaseline(report, loadBaselineReport(resolve(directory, baselinePathArg), 'boundary-report'))
+          : report;
       }
 
       case 'dependency_audit': {
         const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const baselinePathArg = optionalString(args, 'baselinePath');
         const { directory, inventory } = getSnapshot(directoryArg, refresh);
-        return dependencyAudit(directory, inventory);
+        const report = dependencyAudit(directory, inventory);
+        return baselinePathArg !== undefined
+          ? filterDepsBaseline(report, loadBaselineReport(resolve(directory, baselinePathArg), 'dependency-audit'))
+          : report;
       }
 
       case 'module_graph': {

@@ -42,6 +42,7 @@ The lines that follow identify each reference by file, line, column, kind, and s
 | How do I compare two snapshots?       | `node dist/cli.js --diff before.json --from after.json --format markdown`     |
 | Are there circular module imports?    | `node dist/cli.js test/fixtures/basic --cycles`                               |
 | Do imports violate layer rules?       | `node dist/cli.js . --check-boundaries --strict`                              |
+| Gate only newly added violations?     | `node dist/cli.js . --check-boundaries --baseline baseline.json --strict`     |
 | Are package.json dependencies clean?  | `node dist/cli.js . --deps`                                                   |
 | How do I export a Mermaid/DOT graph?  | `node dist/cli.js test/fixtures/basic --format mermaid`                       |
 | How do I export SARIF for CI?         | `node dist/cli.js . --check-boundaries --format sarif --output results.sarif` |
@@ -70,6 +71,8 @@ Use `--check-boundaries` to validate declarative module import rules (`boundarie
 Use `--deps` to statically audit external package imports against root and workspace `package.json` manifests (reporting unlisted/phantom imports, production runtime imports of `devDependencies`, and declared packages with no static source imports found, while accounting for Node built-ins, `@types/*` pairs, self-references, and `tsconfig.json` path aliases). Supports `summary`, `markdown`, `json` (`kind: 'dependency-audit'`), and `sarif` output, and works with `--from`.
 
 Use `--format sarif` on default scans (findings and diagnostics), `--cycles`, `--check-boundaries`, or `--deps` to emit deterministic SARIF 2.1.0 logs ready for GitHub Code Scanning.
+
+Use `--baseline <report-json>` with `--check-boundaries`, `--cycles`, or `--deps` to suppress findings already present in a saved `schemaVersion` 1 JSON report of the same kind and report only newly introduced violations, cycles, or dependency findings (matched structurally independent of line shifts). Works with `--from` and `--format sarif`, adds a `baseline` summary (`snapshotId`, `suppressed`) to the report, and sets exit code 2 under `--strict` when new boundary violations, new cycles, or new unlisted/`devInProduction` dependency findings appear (or when the scan is partial).
 
 Use `--from <inventory-json>` to load a previously saved `schemaVersion` 1 full inventory and run queries (`--symbol`, `--callers`, `--callees`, `--cycles`, entry reachability, `--path`, `--changed-since`, `--diff`, or report formatting) without rescanning source files.
 
@@ -115,7 +118,7 @@ const usage = usages(inventory, 'normalize');
 const paths = reachability(inventory, ['app.ts']);
 ```
 
-The package also exports `loadConfig`, `createMcpServer`, `findings`, `callers`, `callees`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `nextAppEntries`, `entryPath`, `changeImpact`, `diffInventories`, `summary`, `usageText`, `callGraphText`, `diffText`, `markdown`, `changeImpactMarkdown`, and `diffMarkdown`.
+The package also exports `loadConfig`, `createMcpServer`, `findings`, `callers`, `callees`, `moduleCycles`, `checkBoundaries`, `dependencyAudit`, `filterBoundariesBaseline`, `filterCyclesBaseline`, `filterDepsBaseline`, `loadBaselineReport`, `packageEntries`, `workspaceEntries`, `nextRouteEntries`, `nextAppEntries`, `entryPath`, `changeImpact`, `diffInventories`, `summary`, `usageText`, `callGraphText`, `diffText`, `markdown`, `changeImpactMarkdown`, and `diffMarkdown`.
 
 ## Documentation website
 
