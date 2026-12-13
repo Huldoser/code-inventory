@@ -347,13 +347,25 @@ function buildModuleGraphData(
   const selectedFiles = options.cyclesOnly ? [...cyclicFiles].sort(compare) : files;
   const pairSeen = new Set<string>();
   const uniqueEdges: { from: string; to: string; highlight: boolean }[] = [];
-  for (const edge of edges) {
-    const pair = `${edge.from}\0${edge.to}`;
-    if (pairSeen.has(pair)) continue;
-    const inCycle = cyclicPairs.has(pair);
-    if (options.cyclesOnly && !inCycle) continue;
-    pairSeen.add(pair);
-    uniqueEdges.push({ from: edge.from, to: edge.to, highlight: inCycle });
+  if (options.cyclesOnly && options.cyclesReport) {
+    const cycleEdges = cycleReport.cycles
+      .flatMap((cycle) => cycle.edges)
+      .sort((a, b) => compare(a.from, b.from) || compare(a.to, b.to));
+    for (const edge of cycleEdges) {
+      const pair = `${edge.from}\0${edge.to}`;
+      if (pairSeen.has(pair)) continue;
+      pairSeen.add(pair);
+      uniqueEdges.push({ from: edge.from, to: edge.to, highlight: true });
+    }
+  } else {
+    for (const edge of edges) {
+      const pair = `${edge.from}\0${edge.to}`;
+      if (pairSeen.has(pair)) continue;
+      const inCycle = cyclicPairs.has(pair);
+      if (options.cyclesOnly && !inCycle) continue;
+      pairSeen.add(pair);
+      uniqueEdges.push({ from: edge.from, to: edge.to, highlight: inCycle });
+    }
   }
   const nodes = selectedFiles.map((file) => ({ key: file, label: file, highlight: cyclicFiles.has(file) }));
   return { nodes, edges: uniqueEdges };

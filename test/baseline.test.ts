@@ -389,4 +389,47 @@ describe('baseline gating (--baseline)', () => {
     expect(mcpDeps.packages[0].unlisted.map((u: { name: string }) => u.name)).toEqual(['unlisted-pkg']);
     expect(mcpDeps.baseline.suppressed).toBe(1);
   });
+
+  it('catches expanded SCC cycles and suppresses unchanged SCCs across shortest-path changes in filterBoundariesBaseline', () => {
+    const root = makeTempProject({
+      'a.ts': "import { b } from './b.js';\nexport function a(): number { return b(); }\n",
+      'b.ts': "import { a } from './a.js';\nexport function b(): number { return a(); }\n",
+    });
+
+    const base = checkBoundaries(scan(root), { noCycles: true });
+    expect(base.violations).toHaveLength(1);
+    expect(base.violations[0]?.files).toEqual(['a.ts', 'b.ts']);
+
+    // Expand the SCC with c.ts while keeping shortest cycle path a -> b -> a unchanged.
+    writeFileSync(
+      join(root, 'b.ts'),
+      "import { a } from './a.js';\nimport { c } from './c.js';\nexport function b(): number { return a() + c(); }\n",
+    );
+    writeFileSync(join(root, 'c.ts'), "import { b } from './b.js';\nexport function c(): number { return b(); }\n");
+
+    const expanded = checkBoundaries(scan(root), { noCycles: true });
+    const filteredExpanded = filterBoundariesBaseline(expanded, base);
+    expect(filteredExpanded.violations).toHaveLength(1);
+    expect(filteredExpanded.violations[0]?.files).toEqual(['a.ts', 'b.ts', 'c.ts']);
+
+    // Removing a redundant cyclic edge within the same 3-file SCC keeps the SCC set unchanged -> still suppressed.
+    writeFileSync(join(root, 'b.ts'), "import { c } from './c.js';\nexport function b(): number { return c(); }\n");
+    writeFileSync(join(root, 'c.ts'), "import { a } from './a.js';\nexport function c(): number { return a(); }\n");
+    const reduced = checkBoundaries(scan(root), { noCycles: true });
+    const filteredReduced = filterBoundariesBaseline(reduced, expanded);
+    expect(filteredReduced.violations).toEqual([]);
+    expect(filteredReduced.baseline?.suppressed).toBe(1);
+  });
+
+  it('renders type-only cycle edges when passing a type-only cyclesReport to moduleGraphMermaid', () => {
+    const root = makeTempProject({
+      'a.ts': "import type { B } from './b.js';\nexport interface A { b?: B }\n",
+      'b.ts': "import type { A } from './a.js';\nexport interface B { a?: A }\n",
+    });
+    const inv = scan(root);
+    const typeCycles = moduleCycles(inv, { includeTypeOnly: true });
+    expect(typeCycles.cycles).toHaveLength(1);
+    const mermaid = moduleGraphMermaid(inv, { cyclesOnly: true, cyclesReport: typeCycles });
+    expect(mermaid).toContain('-->');
+  });
 });

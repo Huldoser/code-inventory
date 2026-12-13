@@ -43,13 +43,20 @@ export interface SarifLog {
   ];
 }
 
+function encodeSarifUri(filePath: string): string {
+  return filePath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
 function sarifLocation(location: Location): SarifLocation {
   return {
     physicalLocation: {
-      artifactLocation: { uri: location.file },
+      artifactLocation: { uri: encodeSarifUri(location.file) },
       region: {
-        startLine: location.line,
-        startColumn: location.column,
+        startLine: Math.max(1, location.line),
+        startColumn: Math.max(1, location.column),
       },
     },
   };
@@ -124,12 +131,15 @@ export function cyclesSarif(report: ModuleCyclesReport): SarifLog {
   const results: SarifResult[] = [];
   for (const cycle of report.cycles) {
     rules.set('module-cycle', 'Circular module dependency detected among analyzed source files.');
-    const edge = cycle.edges[0]!;
+    const edge =
+      (cycle.path.length >= 2
+        ? cycle.edges.find((candidate) => candidate.from === cycle.path[0] && candidate.to === cycle.path[1])
+        : undefined) ?? cycle.edges[0];
     results.push({
       ruleId: 'module-cycle',
       level: 'warning',
       message: { text: `Circular module dependency: ${cycle.path.join(' → ')}` },
-      locations: [sarifLocation(edge.location)],
+      ...(edge ? { locations: [sarifLocation(edge.location)] } : {}),
     });
   }
   return buildSarif(rules, results);
@@ -206,7 +216,7 @@ export function depsSarif(report: DependencyAuditReport): SarifLog {
         locations: [
           {
             physicalLocation: {
-              artifactLocation: { uri: pkg.manifest },
+              artifactLocation: { uri: encodeSarifUri(pkg.manifest) },
               region: { startLine: 1 },
             },
           },

@@ -76,9 +76,11 @@ export function loadBaselineReport(
 
 function boundaryViolationKey(violation: BoundaryViolation): string {
   if (violation.kind === 'cycle') {
-    const files = violation.path?.length
-      ? [...new Set(violation.path)].sort(compare)
-      : [violation.from, violation.to].sort(compare);
+    const files = violation.files?.length
+      ? [...new Set(violation.files)].sort(compare)
+      : violation.path?.length
+        ? [...new Set(violation.path)].sort(compare)
+        : [violation.from, violation.to].sort(compare);
     return `cycle\0${violation.rule}\0${files.join('\0')}`;
   }
   return `import\0${violation.rule}\0${violation.from}\0${violation.to}\0${violation.specifier ?? ''}\0${violation.moduleKind ?? ''}`;

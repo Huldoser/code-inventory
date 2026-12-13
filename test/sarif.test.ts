@@ -116,4 +116,27 @@ describe('SARIF 2.1.0 output (--format sarif)', () => {
     });
     expect(badEntry.status).toBe(1);
   });
+
+  it('percent-encodes special characters in SARIF URIs and aligns cycle SARIF locations with cycle.path', () => {
+    const root = makeTempProject({
+      'app/users/[id]/page.tsx': 'export function deadRoute() { return 1; }\n',
+      'a.ts':
+        "import { b } from './b.js';\nimport { c } from './c.js';\nexport function a(): number { return b() + c(); }\n",
+      'b.ts': "import { c } from './c.js';\nexport function b(): number { return c(); }\n",
+      'c.ts': "import { a } from './a.js';\nexport function c(): number { return a(); }\n",
+    });
+
+    const inv = scan(root);
+    const invSarif = inventorySarif(inv);
+    const uris = invSarif.runs[0].results.flatMap((r) =>
+      (r.locations ?? []).map((l) => l.physicalLocation.artifactLocation.uri),
+    );
+    expect(uris).toContain('app/users/%5Bid%5D/page.tsx');
+    expect(uris.every((u) => !u.includes('[') && !u.includes(']'))).toBe(true);
+
+    const cycSarif = cyclesSarif(moduleCycles(inv));
+    expect(cycSarif.runs[0].results).toHaveLength(1);
+    expect(cycSarif.runs[0].results[0]?.message.text).toContain('a.ts → c.ts → a.ts');
+    expect(cycSarif.runs[0].results[0]?.locations?.[0]?.physicalLocation.region?.startLine).toBe(2);
+  });
 });
