@@ -27,6 +27,7 @@ export interface BoundaryViolation {
   specifier?: string;
   moduleKind?: ModuleReference['kind'];
   location: Location;
+  files?: string[];
   path?: string[];
   message: string;
 }
@@ -45,10 +46,21 @@ export interface BoundaryReport {
 /** Check declarative module import boundary rules and optional cycle prohibitions against an inventory. */
 export function checkBoundaries(inventory: Inventory, config: BoundariesConfig): BoundaryReport {
   const rules = config.rules ?? [];
+  const seenNames = new Set<string>();
   for (const rule of rules) {
-    if (!rule.name.trim()) throw new Error('Each boundary rule requires a non-empty "name".');
-    if (!rule.from.length) throw new Error(`Boundary rule "${rule.name}" requires at least one "from" glob.`);
-    if (!rule.disallow.length) throw new Error(`Boundary rule "${rule.name}" requires at least one "disallow" glob.`);
+    const trimmed = rule.name.trim();
+    if (!trimmed) throw new Error('Each boundary rule requires a non-empty "name".');
+    if (seenNames.has(rule.name)) throw new Error(`Duplicate boundary rule name "${rule.name}".`);
+    if (config.noCycles && rule.name === 'no-cycles') {
+      throw new Error('Boundary rule name "no-cycles" is reserved when "noCycles" is enabled.');
+    }
+    seenNames.add(rule.name);
+    if (!rule.from.length || rule.from.some((pattern) => !pattern.trim())) {
+      throw new Error(`Boundary rule "${rule.name}" requires at least one non-empty "from" glob.`);
+    }
+    if (!rule.disallow.length || rule.disallow.some((pattern) => !pattern.trim())) {
+      throw new Error(`Boundary rule "${rule.name}" requires at least one non-empty "disallow" glob.`);
+    }
   }
 
   const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
@@ -78,7 +90,10 @@ export function checkBoundaries(inventory: Inventory, config: BoundariesConfig):
   if (config.noCycles) {
     const cycleReport = moduleCycles(inventory, { includeTypeOnly: Boolean(config.includeTypeOnlyCycles) });
     for (const cycle of cycleReport.cycles) {
-      const edge = cycle.edges[0]!;
+      const edge =
+        (cycle.path.length >= 2
+          ? cycle.edges.find((candidate) => candidate.from === cycle.path[0] && candidate.to === cycle.path[1])
+          : undefined) ?? cycle.edges[0]!;
       violations.push({
         rule: 'no-cycles',
         kind: 'cycle',
@@ -87,6 +102,7 @@ export function checkBoundaries(inventory: Inventory, config: BoundariesConfig):
         specifier: edge.specifier,
         moduleKind: edge.kind,
         location: edge.location,
+        files: cycle.files,
         path: cycle.path,
         message: `Circular module dependency: ${cycle.path.join(' → ')}`,
       });

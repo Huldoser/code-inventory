@@ -172,14 +172,62 @@ describe('architecture boundary rules (--check-boundaries)', () => {
     expect(cleanPayload.violations).toEqual([]);
   });
 
-  it('rejects malformed boundaries config keys in loadConfig', () => {
+  it('rejects malformed, duplicate, or reserved boundaries config keys in loadConfig and checkBoundaries', () => {
     const root = makeTempProject({
       'bad1.json': JSON.stringify({ boundaries: { unknownKey: true } }),
       'bad2.json': JSON.stringify({ boundaries: { rules: [{ name: 'r', from: [], disallow: ['a'] }] } }),
       'bad3.json': JSON.stringify({ boundaries: { rules: [{ name: 'r', from: ['a'], disallow: ['b'], extra: 1 }] } }),
+      'bad4.json': JSON.stringify({
+        boundaries: {
+          rules: [
+            { name: 'dup', from: ['a'], disallow: ['b'] },
+            { name: 'dup', from: ['c'], disallow: ['d'] },
+          ],
+        },
+      }),
+      'bad5.json': JSON.stringify({
+        boundaries: { noCycles: true, rules: [{ name: 'no-cycles', from: ['a'], disallow: ['b'] }] },
+      }),
+      'bad6.json': JSON.stringify({ boundaries: { rules: [{ name: 'r', from: [''], disallow: ['b'] }] } }),
+      'src/a.ts': 'export const a = 1;\n',
     });
     expect(() => loadConfig(root, join(root, 'bad1.json'))).toThrow(/Unknown boundaries option/);
-    expect(() => loadConfig(root, join(root, 'bad2.json'))).toThrow(/non-empty array of strings/);
+    expect(() => loadConfig(root, join(root, 'bad2.json'))).toThrow(/non-empty array of non-empty strings/);
     expect(() => loadConfig(root, join(root, 'bad3.json'))).toThrow(/Unknown boundaries rule option/);
+    expect(() => loadConfig(root, join(root, 'bad4.json'))).toThrow(/Duplicate boundary rule name "dup"/);
+    expect(() => loadConfig(root, join(root, 'bad5.json'))).toThrow(/reserved when "noCycles" is enabled/);
+    expect(() => loadConfig(root, join(root, 'bad6.json'))).toThrow(/non-empty array of non-empty strings/);
+
+    const inv = scan(root);
+    expect(() =>
+      checkBoundaries(inv, {
+        rules: [
+          { name: 'dup', from: ['a'], disallow: ['b'] },
+          { name: 'dup', from: ['c'], disallow: ['d'] },
+        ],
+      }),
+    ).toThrow(/Duplicate boundary rule name/);
+    expect(() =>
+      checkBoundaries(inv, { noCycles: true, rules: [{ name: 'no-cycles', from: ['a'], disallow: ['b'] }] }),
+    ).toThrow(/reserved when "noCycles" is enabled/);
+  });
+
+  it('aligns noCycles violation edge/location with cycle.path and includes full SCC files', () => {
+    const root = makeTempProject({
+      'a.ts':
+        "import { b } from './b.js';\nimport { c } from './c.js';\nexport function a(): number { return b() + c(); }\n",
+      'b.ts': "import { c } from './c.js';\nexport function b(): number { return c(); }\n",
+      'c.ts': "import { a } from './a.js';\nexport function c(): number { return a(); }\n",
+    });
+
+    const report = checkBoundaries(scan(root), { noCycles: true });
+    expect(validateReport(report), JSON.stringify(validateReport.errors)).toBe(true);
+    expect(report.violations).toHaveLength(1);
+    const violation = report.violations[0]!;
+    expect(violation.path).toEqual(['a.ts', 'c.ts', 'a.ts']);
+    expect(violation.files).toEqual(['a.ts', 'b.ts', 'c.ts']);
+    expect(violation.from).toBe('a.ts');
+    expect(violation.to).toBe('c.ts');
+    expect(violation.location.line).toBe(2);
   });
 });

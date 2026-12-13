@@ -73,6 +73,7 @@ function validateBoundaries(value: unknown, filePath: string): BoundariesConfig 
         throw new Error(`Invalid config option "boundaries.rules" in ${filePath}: expected an array.`);
       }
       const rules: BoundaryRule[] = [];
+      const seenNames = new Set<string>();
       for (let i = 0; i < entry.length; i++) {
         const rawRule = entry[i];
         if (!isRecord(rawRule)) {
@@ -89,14 +90,22 @@ function validateBoundaries(value: unknown, filePath: string): BoundariesConfig 
             `Invalid config option "boundaries.rules[${i}].name" in ${filePath}: expected a non-empty string.`,
           );
         }
-        if (!isStringArray(rawRule.from) || !rawRule.from.length) {
+        if (seenNames.has(rawRule.name)) {
+          throw new Error(`Duplicate boundary rule name "${rawRule.name}" in ${filePath}.`);
+        }
+        seenNames.add(rawRule.name);
+        if (!isStringArray(rawRule.from) || !rawRule.from.length || rawRule.from.some((item) => !item.trim())) {
           throw new Error(
-            `Invalid config option "boundaries.rules[${i}].from" in ${filePath}: expected a non-empty array of strings.`,
+            `Invalid config option "boundaries.rules[${i}].from" in ${filePath}: expected a non-empty array of non-empty strings.`,
           );
         }
-        if (!isStringArray(rawRule.disallow) || !rawRule.disallow.length) {
+        if (
+          !isStringArray(rawRule.disallow) ||
+          !rawRule.disallow.length ||
+          rawRule.disallow.some((item) => !item.trim())
+        ) {
           throw new Error(
-            `Invalid config option "boundaries.rules[${i}].disallow" in ${filePath}: expected a non-empty array of strings.`,
+            `Invalid config option "boundaries.rules[${i}].disallow" in ${filePath}: expected a non-empty array of non-empty strings.`,
           );
         }
         if (rawRule.allowTypeOnly !== undefined && typeof rawRule.allowTypeOnly !== 'boolean') {
@@ -119,6 +128,9 @@ function validateBoundaries(value: unknown, filePath: string): BoundariesConfig 
       continue;
     }
     throw new Error(`Unknown boundaries option "${key}" in ${filePath}.`);
+  }
+  if (boundaries.noCycles && boundaries.rules?.some((rule) => rule.name === 'no-cycles')) {
+    throw new Error(`Boundary rule name "no-cycles" is reserved when "noCycles" is enabled in ${filePath}.`);
   }
   return boundaries;
 }
