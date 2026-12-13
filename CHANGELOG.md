@@ -1,5 +1,25 @@
 # code-inventory
 
+## 0.9.0
+
+### Minor Changes
+
+- [#56](https://github.com/Huldoser/code-inventory/pull/56) [`9db76bc`](https://github.com/Huldoser/code-inventory/commit/9db76bcfe491f9cf06af6a15836280faa01ee657) - Add baseline gating (`--baseline <report-json>`, `loadBaselineReport()`, `filterBoundariesBaseline()`, `filterCyclesBaseline()`, `filterDepsBaseline()`, and optional `baselinePath` on `check_boundaries`, `module_cycles`, and `dependency_audit` MCP tools) to suppress existing findings structurally independent of line shifts and fail `--strict` CI checks only on newly introduced boundary violations, cycles, or unlisted/`devInProduction` dependency findings.
+
+- [#51](https://github.com/Huldoser/code-inventory/pull/51) [`8e8fabd`](https://github.com/Huldoser/code-inventory/commit/8e8fabd41693cb1ba091793ebf2690d35397835f) - Add declarative architecture boundary rules (`boundaries` in `code-inventory.json`, `--check-boundaries`, `checkBoundaries()`, `boundariesText()`, `boundariesMarkdown()`, `kind: 'boundary-report'` JSON schema, and the `check_boundaries` MCP tool) supporting `from`/`disallow` glob rules, `allowTypeOnly`, optional `noCycles`, and `--strict` exit code 2 on violations.
+
+- [#52](https://github.com/Huldoser/code-inventory/pull/52) [`25f52f2`](https://github.com/Huldoser/code-inventory/commit/25f52f2045237c57cb2ef4179119569b03da886d) - Add static package dependency auditing (`--deps`, `dependencyAudit()`, `depsText()`, `depsMarkdown()`, `kind: 'dependency-audit'` JSON schema, and the `dependency_audit` MCP tool) to report unlisted imports, production runtime imports of `devDependencies`, and declared dependencies with no static source imports found across root and workspace `package.json` manifests.
+
+- [#58](https://github.com/Huldoser/code-inventory/pull/58) [`46a0bb2`](https://github.com/Huldoser/code-inventory/commit/46a0bb2d620dff48d20060546cfe2469a7104a6d) - Add named framework entry presets (`--preset <name>`, `presets` in `code-inventory.json`, `frameworkEntries()`, and MCP `presets` parameter supporting `vite`, `vitest`, `react-router`, `sveltekit`, `astro`, `next-pages`, and `next-app`) and script/config-aware `--deps` hints (separating declared dependencies referenced via `package.json` scripts, `tsconfig*.json` `extends`/`types`, `.changeset/config.json`, or root JS/TS/JSON config files into optional `referencedOutsideImports` with source evidence).
+
+- [#57](https://github.com/Huldoser/code-inventory/pull/57) [`e3fd477`](https://github.com/Huldoser/code-inventory/commit/e3fd4775e52039429579c4dbf70f87fc397cc700) - Add incremental scanning (`createScanner()`) reusing unchanged TypeScript ASTs and programs across edits (with fast-path short-circuiting when no inputs changed), back `code-inventory mcp` refreshes with it, and add optional `--watch` / `createMcpServer({ watch: true })` (plus `server.close()`) for automatic dirty-tracking when files change.
+
+- [#53](https://github.com/Huldoser/code-inventory/pull/53) [`397c678`](https://github.com/Huldoser/code-inventory/commit/397c6785d46940f51a58e28e4923cf2e361c9451) - Inventory TypeScript `namespace` declarations (`SymbolKind` `'namespace'`) and exported `const` values declared inside `namespace` blocks (while omitting ambient `declare namespace` blocks), and add `0.8.0` saved-report replay fixtures covering inventories, usages, reachability, call graphs, module cycles, and diffs.
+
+- [#54](https://github.com/Huldoser/code-inventory/pull/54) [`21b8da3`](https://github.com/Huldoser/code-inventory/commit/21b8da33a9d058168fb51fd5713d271360cdac3c) - Add SARIF 2.1.0 output (`--format sarif`, plus library helpers `inventorySarif()`, `cyclesSarif()`, `boundariesSarif()`, and `depsSarif()`) for default scans (absent-reference findings and diagnostics), `--cycles`, `--check-boundaries`, and `--deps` to integrate with GitHub Code Scanning and CI pipelines.
+
+- [#55](https://github.com/Huldoser/code-inventory/pull/55) [`0c1518a`](https://github.com/Huldoser/code-inventory/commit/0c1518a82b597f9b6c19d3eb8b670beb63fa652b) - Add optional `unreachedFiles` file-level summary to `reachability()` reports (rendered in summary and Markdown, omitted when empty to preserve saved-report replay) and add `module_graph` (JSON, Mermaid, or DOT) and `diff_inventories` read-only tools to `code-inventory mcp`.
+
 ## 0.8.0
 
 ### Minor Changes
