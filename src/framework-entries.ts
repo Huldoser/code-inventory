@@ -117,6 +117,44 @@ export function assertFrameworkPreset(name: string): FrameworkPreset {
   return name as FrameworkPreset;
 }
 
+function extractScriptOpenTagAttributes(html: string): string[] {
+  const attrsList: string[] = [];
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) break;
+    if (html.startsWith('<!--', lt)) {
+      const end = html.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+    const tag = html.slice(lt + 1, lt + 7).toLowerCase();
+    const afterTag = html[lt + 7];
+    if (tag !== 'script' || (afterTag !== undefined && !/[\s/>]/.test(afterTag))) {
+      i = lt + 1;
+      continue;
+    }
+    let j = lt + 7;
+    let quote: string | null = null;
+    while (j < html.length) {
+      const ch = html[j]!;
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      j++;
+    }
+    if (j >= html.length) break;
+    attrsList.push(html.slice(lt + 7, j));
+    i = j + 1;
+  }
+  return attrsList;
+}
+
 function extractHtmlScriptEntries(directory: string, analyzedSet: Set<string>): string[] {
   const htmlPath = resolve(directory, 'index.html');
   if (!existsSync(htmlPath)) return [];
@@ -126,12 +164,9 @@ function extractHtmlScriptEntries(directory: string, analyzedSet: Set<string>): 
   } catch {
     return [];
   }
-  const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
   const found: string[] = [];
-  const scriptTagPattern = /<script\b([^>]*)>/gi;
   const srcAttrPattern = /(?:^|[\s/])src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/i;
-  for (const match of withoutComments.matchAll(scriptTagPattern)) {
-    const attrs = match[1] ?? '';
+  for (const attrs of extractScriptOpenTagAttributes(html)) {
     const srcMatch = srcAttrPattern.exec(attrs);
     if (!srcMatch) continue;
     const rawSrc = (srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] ?? '').trim();
