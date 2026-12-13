@@ -106,7 +106,7 @@ const NEXT_PAGES_CONVENTIONS: readonly ConventionRule[] = [
 ];
 
 function isTestPath(path: string): boolean {
-  return /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path);
+  return /(^|\/)(?:test|tests|__tests__|__mocks__|fixtures)(\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path);
 }
 
 /** Validate a framework preset name, throwing a clear error if unknown. */
@@ -115,6 +115,44 @@ export function assertFrameworkPreset(name: string): FrameworkPreset {
     throw new Error(`Unknown framework preset "${name}". Supported presets: ${FRAMEWORK_PRESETS.join(', ')}.`);
   }
   return name as FrameworkPreset;
+}
+
+function extractScriptOpenTagAttributes(html: string): string[] {
+  const attrsList: string[] = [];
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) break;
+    if (html.startsWith('<!--', lt)) {
+      const end = html.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+    const tag = html.slice(lt + 1, lt + 7).toLowerCase();
+    const afterTag = html[lt + 7];
+    if (tag !== 'script' || (afterTag !== undefined && !/[\s/>]/.test(afterTag))) {
+      i = lt + 1;
+      continue;
+    }
+    let j = lt + 7;
+    let quote: string | null = null;
+    while (j < html.length) {
+      const ch = html[j]!;
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      j++;
+    }
+    if (j >= html.length) break;
+    attrsList.push(html.slice(lt + 7, j));
+    i = j + 1;
+  }
+  return attrsList;
 }
 
 function extractHtmlScriptEntries(directory: string, analyzedSet: Set<string>): string[] {
@@ -127,9 +165,11 @@ function extractHtmlScriptEntries(directory: string, analyzedSet: Set<string>): 
     return [];
   }
   const found: string[] = [];
-  const scriptTagPattern = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>/gi;
-  for (const match of html.matchAll(scriptTagPattern)) {
-    const rawSrc = (match[1] ?? match[2] ?? '').trim();
+  const srcAttrPattern = /(?:^|[\s/])src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/i;
+  for (const attrs of extractScriptOpenTagAttributes(html)) {
+    const srcMatch = srcAttrPattern.exec(attrs);
+    if (!srcMatch) continue;
+    const rawSrc = (srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] ?? '').trim();
     if (!rawSrc || /^(?:https?:|data:|\/\/)/i.test(rawSrc)) continue;
     const withoutQuery = rawSrc.split(/[?#]/, 1)[0] ?? '';
     const normalized = posix.normalize(withoutQuery.replace(/^\/+/, '').replace(/^\.\//, ''));

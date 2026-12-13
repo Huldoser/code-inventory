@@ -94,7 +94,7 @@
     },
     "strict": {
       "type": "boolean",
-      "description": "Exit with code 2 when a scan produces a partial report (or boundary violations with --check-boundaries)."
+      "description": "Exit with code 2 when a scan produces a partial report, boundary violations (--check-boundaries), or newly introduced baselined findings (--cycles / --deps with --baseline)."
     },
     "boundaries": {
       "type": "object",

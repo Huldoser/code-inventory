@@ -442,17 +442,18 @@ async function main(): Promise<void> {
     );
   }
   const beforeInventory = values.diff !== undefined ? loadInventory(values.diff) : null;
+  const effectiveScopes = {
+    test: [...(loadedConfig?.scopes?.test ?? []), ...(values.test ?? [])],
+    tooling: [...(loadedConfig?.scopes?.tooling ?? []), ...(values.tooling ?? [])],
+    production: [...(loadedConfig?.scopes?.production ?? []), ...(values.production ?? [])],
+  };
   const inventory =
     values.from !== undefined
       ? loadInventory(values.from)
       : scan(directory, {
           projects: values.project ?? loadedConfig?.projects ?? [],
           exclude: [...(loadedConfig?.exclude ?? []), ...(values.exclude ?? [])],
-          scopes: {
-            test: [...(loadedConfig?.scopes?.test ?? []), ...(values.test ?? [])],
-            tooling: [...(loadedConfig?.scopes?.tooling ?? []), ...(values.tooling ?? [])],
-            production: [...(loadedConfig?.scopes?.production ?? []), ...(values.production ?? [])],
-          },
+          scopes: effectiveScopes,
           skipTypecheck: Boolean(values['skip-typecheck'] || loadedConfig?.skipTypecheck),
         });
   let output: string;
@@ -481,7 +482,7 @@ async function main(): Promise<void> {
             ? boundariesMarkdown(report)
             : boundariesText(report);
   } else if (depsQuery) {
-    const rawReport = dependencyAudit(directory, inventory);
+    const rawReport = dependencyAudit(directory, inventory, { scopes: effectiveScopes });
     const report =
       values.baseline !== undefined
         ? filterDepsBaseline(rawReport, loadBaselineReport(values.baseline, 'dependency-audit'))
