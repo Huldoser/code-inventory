@@ -382,7 +382,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'dependency_audit',
     description:
-      'Audit external package imports against root and workspace package.json manifests (unlisted imports, devDependencies imported in production, and declared packages with no static imports found).',
+      'Audit external package imports against root and workspace package.json manifests (unlisted imports, devDependencies imported in production, declared packages with no static imports found, and script/config references in referencedOutsideImports).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1053,8 +1053,9 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       case 'dependency_audit': {
         const refresh = optionalBoolean(args, 'refresh') ?? false;
         const baselinePathArg = optionalString(args, 'baselinePath');
-        const { directory, inventory } = getSnapshot(directoryArg, refresh);
-        const report = dependencyAudit(directory, inventory);
+        const { directory, config, inventory } = getSnapshot(directoryArg, refresh);
+        const effectiveScan = mergeScanOptions(config, options.scanOptions);
+        const report = dependencyAudit(directory, inventory, { scopes: effectiveScan.scopes });
         return baselinePathArg !== undefined
           ? filterDepsBaseline(report, loadBaselineReport(resolve(directory, baselinePathArg), 'dependency-audit'))
           : report;

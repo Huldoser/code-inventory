@@ -106,7 +106,7 @@ const NEXT_PAGES_CONVENTIONS: readonly ConventionRule[] = [
 ];
 
 function isTestPath(path: string): boolean {
-  return /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path);
+  return /(^|\/)(?:test|tests|__tests__|__mocks__|fixtures)(\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path);
 }
 
 /** Validate a framework preset name, throwing a clear error if unknown. */
@@ -126,10 +126,15 @@ function extractHtmlScriptEntries(directory: string, analyzedSet: Set<string>): 
   } catch {
     return [];
   }
+  const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
   const found: string[] = [];
-  const scriptTagPattern = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>/gi;
-  for (const match of html.matchAll(scriptTagPattern)) {
-    const rawSrc = (match[1] ?? match[2] ?? '').trim();
+  const scriptTagPattern = /<script\b([^>]*)>/gi;
+  const srcAttrPattern = /(?:^|[\s/])src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/i;
+  for (const match of withoutComments.matchAll(scriptTagPattern)) {
+    const attrs = match[1] ?? '';
+    const srcMatch = srcAttrPattern.exec(attrs);
+    if (!srcMatch) continue;
+    const rawSrc = (srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] ?? '').trim();
     if (!rawSrc || /^(?:https?:|data:|\/\/)/i.test(rawSrc)) continue;
     const withoutQuery = rawSrc.split(/[?#]/, 1)[0] ?? '';
     const normalized = posix.normalize(withoutQuery.replace(/^\/+/, '').replace(/^\.\//, ''));

@@ -41,6 +41,7 @@ export { checkBoundaries, boundariesText, boundariesMarkdown } from './boundarie
 export type { BoundaryRule, BoundariesConfig, BoundaryViolation, BoundaryReport } from './boundaries.ts';
 export { dependencyAudit, depsText, depsMarkdown } from './deps.ts';
 export type {
+  DependencyAuditOptions,
   DependencyAuditReport,
   PackageDependencyAudit,
   DependencyUsageSite,

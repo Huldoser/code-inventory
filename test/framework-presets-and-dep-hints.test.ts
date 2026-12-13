@@ -246,4 +246,89 @@ describe('script and config-aware --deps hints', () => {
     expect(md).toContain('### Referenced in scripts or config');
     expect(md).toContain('@changesets/changelog-github');
   });
+
+  it('handles HTML comments, data-src, unquoted src, and __tests__ directories in framework presets', () => {
+    const root = makeTempProject({
+      'index.html': [
+        '<!-- <script type="module" src="/src/commented.ts"></script> -->',
+        '<script type="module" src="/src/real.ts" data-src="/src/fake.ts"></script>',
+        '<script type=module src=/src/unquoted.ts></script>',
+        '<script data-src="/src/only-data.ts"></script>',
+      ].join('\n'),
+      'src/commented.ts': 'export const c = 1;\n',
+      'src/real.ts': 'export const r = 1;\n',
+      'src/fake.ts': 'export const f = 1;\n',
+      'src/unquoted.ts': 'export const u = 1;\n',
+      'src/only-data.ts': 'export const d = 1;\n',
+      'pages/index.tsx': 'export default function Home() { return null; }\n',
+      'pages/__tests__/index.tsx': 'export default function TestPage() { return null; }\n',
+    });
+
+    const inv = scan(root);
+    expect(frameworkEntries(root, inv, ['vite']).files).toEqual(['src/real.ts', 'src/unquoted.ts']);
+    expect(frameworkEntries(root, inv, ['next-pages']).files).toEqual(['pages/index.tsx']);
+  });
+
+  it('avoids false binary/script/eslint matches, resolves subpath tsconfig types, and honors custom scopes in dependencyAudit', () => {
+    const root = makeTempProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'NodeNext', types: ['vite/client', 'vitest/globals'] },
+        include: ['src', 'qa'],
+      }),
+      'package.json': JSON.stringify({
+        name: 'strict-hints-demo',
+        scripts: {
+          start: 'node dist/index.js',
+          lint: '! eslint src',
+          test: 'env -u NODE_OPTIONS vitest run -t "foo|prettier"',
+          release: 'npx -p @changesets/cli changeset version',
+          sub: '(cd sub && tsc)',
+        },
+        eslintConfig: {
+          extends: ['plugin:react/recommended', 'plugin:@typescript-eslint/recommended', '@acme/base'],
+        },
+        dependencies: {
+          react: '19.0.0',
+        },
+        devDependencies: {
+          '@types/node': '22.0.0',
+          '@types/eslint': '9.0.0',
+          eslint: '9.0.0',
+          prettier: '3.0.0',
+          vitest: '5.0.0',
+          vite: '6.0.0',
+          typescript: '6.0.2',
+          '@changesets/cli': '3.0.0',
+          'eslint-plugin-react': '7.0.0',
+          '@typescript-eslint/eslint-plugin': '8.0.0',
+          '@acme/eslint-config-base': '1.0.0',
+          'dev-setup': '1.0.0',
+        },
+      }),
+      'src/index.ts': 'export const ok = 1;\n',
+      'qa/setup.ts': "import 'dev-setup';\n",
+    });
+
+    const scopes = { test: ['qa/**'] };
+    const inv = scan(root, { scopes });
+    const report = dependencyAudit(root, inv, { scopes });
+    expect(validateReport(report), JSON.stringify(validateReport.errors)).toBe(true);
+
+    const pkg = report.packages[0]!;
+    // Side-effect-only file under custom test scope must not trigger devInProduction.
+    expect(pkg.devInProduction).toEqual([]);
+
+    // @types/node, @types/eslint, prettier (inside quotes), and react (not plugin:react) remain in noStaticImports.
+    expect(pkg.noStaticImports.map((d) => d.name)).toEqual(['react', '@types/eslint', '@types/node', 'prettier']);
+
+    const byName = new Map((pkg.referencedOutsideImports ?? []).map((item) => [item.name, item.sources]));
+    expect(byName.get('eslint')).toEqual(['script:lint']);
+    expect(byName.get('vitest')).toEqual(['script:test', 'tsconfig.json:types']);
+    expect(byName.get('vite')).toEqual(['tsconfig.json:types']);
+    expect(byName.get('typescript')).toEqual(['script:sub']);
+    expect(byName.get('@changesets/cli')).toEqual(['script:release']);
+    expect(byName.get('eslint-plugin-react')).toEqual(['package.json:eslintConfig']);
+    expect(byName.get('@typescript-eslint/eslint-plugin')).toEqual(['package.json:eslintConfig']);
+    expect(byName.get('@acme/eslint-config-base')).toEqual(['package.json:eslintConfig']);
+  });
 });

@@ -69,14 +69,15 @@
           <dt><code>--from inventory-json</code></dt>
           <dd>
             Load a previously saved <code>schemaVersion</code> 1 full inventory JSON file and run queries
-            (<code>--symbol</code>, <code>--callers</code>, <code>--callees</code>, <code>--cycles</code>, entry
-            reachability, <code>--path</code>, <code>--changed-since</code>, <code>--diff</code>, summary, Markdown,
-            Mermaid, DOT, JSON, and <code>--strict</code>) without rescanning source files. Cannot be combined with
-            scan-time options (<code>--project</code>, <code>--exclude</code>, <code>--test</code>,
-            <code>--tooling</code>, <code>--production</code>, <code>--skip-typecheck</code>) or scan-only keys in
-            <code>--config</code>. Does not auto-discover <code>code-inventory.json</code> so snapshot queries stay
-            self-contained. When used without <code>--package-entries</code>, <code>--workspace-entries</code>, or
-            <code>--changed-since</code>, the workspace directory is not read.
+            (<code>--symbol</code>, <code>--callers</code>, <code>--callees</code>, <code>--cycles</code>,
+            <code>--check-boundaries</code>, <code>--deps</code>, <code>--baseline</code>, entry reachability,
+            <code>--path</code>, <code>--changed-since</code>, <code>--diff</code>, summary, Markdown, Mermaid, DOT,
+            SARIF, JSON, and <code>--strict</code>) without rescanning source files. Cannot be combined with scan-time
+            options (<code>--project</code>, <code>--exclude</code>, <code>--test</code>, <code>--tooling</code>,
+            <code>--production</code>, <code>--skip-typecheck</code>) or scan-only keys in <code>--config</code>. Does
+            not auto-discover <code>code-inventory.json</code> so snapshot queries stay self-contained. When used
+            without <code>--package-entries</code>, <code>--workspace-entries</code>, <code>--deps</code>,
+            <code>--preset vite</code>, or <code>--changed-since</code>, the workspace directory is not read.
           </dd>
           <dt><code>--diff before-inventory-json</code></dt>
           <dd>
@@ -87,17 +88,20 @@
             newly introduced and resolved absent-reference findings, and diagnostic code deltas. Supports summary,
             Markdown (escaping source-controlled strings for PR/CI reports), and JSON output, plus
             <code>--output</code> and <code>--strict</code> (exit code 2 when <code>after.completeness</code> is
-            <code>partial</code>). Cannot be combined with entry options, <code>--symbol</code>, <code>--path</code>,
-            <code>--callers</code>, <code>--callees</code>, <code>--depth</code>, or <code>--changed-since</code>.
+            <code>partial</code>). Cannot be combined with entry options, <code>--include-reads</code>,
+            <code>--symbol</code>, <code>--path</code>, <code>--callers</code>, <code>--callees</code>,
+            <code>--depth</code>, <code>--cycles</code>, <code>--check-boundaries</code>, <code>--deps</code>, or
+            <code>--changed-since</code>.
           </dd>
           <dt><code>--cycles</code></dt>
           <dd>
             Detect strongly connected module dependency cycles among analyzed source files (excluding explicit
             <code>typeOnly</code> edges by default). Supports <code>summary</code>, <code>markdown</code>,
             <code>json</code> (<code>schemaVersion</code> 1, <code>kind: 'module-cycles'</code>),
-            <code>mermaid</code> (cyclic subgraph), and <code>dot</code> output, and works with <code>--from</code>.
-            Cannot be combined with entry options, <code>--include-reads</code>, <code>--symbol</code>,
-            <code>--path</code>, <code>--callers</code>, <code>--callees</code>, <code>--depth</code>,
+            <code>mermaid</code> (cyclic subgraph), <code>dot</code>, and <code>sarif</code> output, and works with
+            <code>--from</code> and <code>--baseline</code>. Cannot be combined with entry options,
+            <code>--include-reads</code>, <code>--symbol</code>, <code>--path</code>, <code>--callers</code>,
+            <code>--callees</code>, <code>--depth</code>, <code>--check-boundaries</code>, <code>--deps</code>,
             <code>--changed-since</code>, or <code>--diff</code>. Library callers can use
             <code>moduleCycles(inventory, { includeTypeOnly? })</code>.
           </dd>
@@ -105,12 +109,13 @@
           <dd>
             Validate declarative module import rules and optional cycle prohibitions configured under
             <code>boundaries</code> in <code>code-inventory.json</code> or <code>--config</code>. Supports
-            <code>summary</code>, <code>markdown</code>, and <code>json</code> (<code>schemaVersion</code> 1,
-            <code>kind: 'boundary-report'</code>) output, works with <code>--from</code> + <code>--config</code>, and
-            sets exit code 2 when combined with <code>--strict</code> and violations exist (or the scan is partial).
-            Cannot be combined with entry options, <code>--include-reads</code>, <code>--symbol</code>,
-            <code>--path</code>, <code>--callers</code>, <code>--callees</code>, <code>--depth</code>,
-            <code>--cycles</code>, <code>--changed-since</code>, or <code>--diff</code>. Library callers can use
+            <code>summary</code>, <code>markdown</code>, <code>json</code> (<code>schemaVersion</code> 1,
+            <code>kind: 'boundary-report'</code>), and <code>sarif</code> output, works with <code>--from</code> +
+            <code>--config</code> and <code>--baseline</code>, and sets exit code 2 when combined with
+            <code>--strict</code> and violations exist (or the scan is partial). Cannot be combined with entry options,
+            <code>--include-reads</code>, <code>--symbol</code>, <code>--path</code>, <code>--callers</code>,
+            <code>--callees</code>, <code>--depth</code>, <code>--cycles</code>, <code>--deps</code>,
+            <code>--changed-since</code>, or <code>--diff</code>. Library callers can use
             <code>checkBoundaries(inventory, config)</code>.
           </dd>
           <dt><code>--deps</code></dt>
@@ -126,8 +131,11 @@
             <code>referencedOutsideImports</code> (with exact source labels). Supports <code>summary</code>,
             <code>markdown</code>, <code>json</code> (<code>schemaVersion</code> 1,
             <code>kind: 'dependency-audit'</code>), and <code>sarif</code> output, and works with
-            <code>--from</code> and <code>--baseline</code>. Library callers can use
-            <code>dependencyAudit(directory, inventory)</code>.
+            <code>--from</code> and <code>--baseline</code>. Cannot be combined with entry options,
+            <code>--include-reads</code>, <code>--symbol</code>, <code>--path</code>, <code>--callers</code>,
+            <code>--callees</code>, <code>--depth</code>, <code>--cycles</code>, <code>--check-boundaries</code>,
+            <code>--changed-since</code>, or <code>--diff</code>. Library callers can use
+            <code>dependencyAudit(directory, inventory, options?)</code>.
           </dd>
           <dt><code>--baseline report-json</code></dt>
           <dd>
@@ -172,8 +180,9 @@
             call sites appear as terminal <code>module:&lt;file&gt;</code> caller nodes with <code>symbol: null</code>.
             Non-invocation references (<code>read</code>, <code>type</code>, <code>import</code>, <code>reexport</code>)
             are not traversed. Mutually exclusive with each other and cannot be combined with entry options,
-            <code>--symbol</code>, <code>--path</code>, <code>--cycles</code>, or <code>--changed-since</code>. Supports
-            summary, JSON, Mermaid, and DOT output.
+            <code>--include-reads</code>, <code>--symbol</code>, <code>--path</code>, <code>--cycles</code>,
+            <code>--check-boundaries</code>, <code>--deps</code>, <code>--diff</code>, or <code>--changed-since</code>.
+            Supports summary, JSON, Mermaid, and DOT output.
           </dd>
           <dt><code>--depth n</code></dt>
           <dd>
@@ -271,11 +280,11 @@
             externally, and add them to <code>entrySymbols</code> alongside any explicit
             <code>--entry-symbol</code> roots. Requires at least one file-selecting entry option such as
             <code>--entry</code>, <code>--entry-glob</code>, <code>--package-entries</code>,
-            <code>--workspace-entries</code>, <code>--next-routes</code>, or <code>--next-app</code>. Exported
-            functions, methods, constructors, and classes are included; for exported classes, all directly contained
-            constructors and methods are included because visibility modifiers are not stored in snapshots. Non-callable
-            exports such as types, interfaces, enums, and plain values are skipped. Library callers can pass
-            <code>reachability(inventory, files, { entryExports: true })</code>.
+            <code>--workspace-entries</code>, <code>--next-routes</code>, <code>--next-app</code>, or
+            <code>--preset</code>. Exported functions, methods, constructors, and classes are included; for exported
+            classes, all directly contained constructors and methods are included because visibility modifiers are not
+            stored in snapshots. Non-callable exports such as types, interfaces, enums, and plain values are skipped.
+            Library callers can pass <code>reachability(inventory, files, { entryExports: true })</code>.
           </dd>
           <dt><code>--entry-symbol name-or-id</code></dt>
           <dd>
@@ -303,9 +312,10 @@
             Also follow resolved <code>read</code> references (such as callbacks, event handlers, or handler tables)
             during entry-point reachability and <code>--path</code> traversal. Requires at least one entry option and
             cannot be combined with <code>--symbol</code>, <code>--callers</code>, <code>--callees</code>,
-            <code>--changed-since</code>, or <code>--diff</code>. Without this flag, unreached declarations read from
-            reached code stay <code>no-known-path</code> and are listed separately in summary, Markdown, and the
-            optional JSON <code>indirectlyReferenced</code> array. Library callers can pass
+            <code>--cycles</code>, <code>--check-boundaries</code>, <code>--deps</code>, <code>--changed-since</code>,
+            or <code>--diff</code>. Without this flag, unreached declarations read from reached code stay
+            <code>no-known-path</code> and are listed separately in summary, Markdown, and the optional JSON
+            <code>indirectlyReferenced</code> array. Library callers can pass
             <code>reachability(inventory, files, { includeReads: true })</code>.
           </dd>
           <dt><code>--path name-or-id</code></dt>
@@ -313,11 +323,13 @@
             Show one shortest path from the selected entries to a target declaration, selected by exact unique name or
             snapshot ID. Requires at least one entry option (<code>--entry</code>, <code>--entry-glob</code>,
             <code>--entry-symbol</code>, <code>--entry-exports</code>, <code>--package-entries</code>,
-            <code>--workspace-entries</code>, <code>--next-routes</code>, or <code>--next-app</code>) and cannot be
-            combined with <code>--symbol</code> or <code>--changed-since</code>. Supports summary and JSON output. The
-            JSON report has <code>schemaVersion</code> 1, <code>kind</code> <code>entry-path</code>,
-            <code>snapshotId</code>, <code>completeness</code>, <code>diagnostics</code>, <code>entries</code> (plus
-            optional <code>entrySymbols</code> and <code>entryOrigins</code>), <code>target</code>, and
+            <code>--workspace-entries</code>, <code>--next-routes</code>, <code>--next-app</code>, or
+            <code>--preset</code>) and cannot be combined with <code>--symbol</code>, <code>--callers</code>,
+            <code>--callees</code>, <code>--cycles</code>, <code>--check-boundaries</code>, <code>--deps</code>,
+            <code>--diff</code>, or <code>--changed-since</code>. Supports summary and JSON output. The JSON report has
+            <code>schemaVersion</code> 1, <code>kind</code> <code>entry-path</code>, <code>snapshotId</code>,
+            <code>completeness</code>, <code>diagnostics</code>, <code>entries</code> (plus optional
+            <code>entrySymbols</code> and <code>entryOrigins</code>), <code>target</code>, and
             <code>path</code> (ordered nodes from entry to target, or <code>null</code> when no path is known).
           </dd>
           <dt><code>--format summary|json|markdown|mermaid|dot|sarif</code></dt>
@@ -333,7 +345,11 @@
           <dt><code>--output new-file</code></dt>
           <dd>Write the result to a new file. An existing path produces an error.</dd>
           <dt><code>--strict</code></dt>
-          <dd>Signal a partial scan after writing its report. See <a href="#exit-codes">exit codes</a>.</dd>
+          <dd>
+            Set exit code 2 after writing the report when a scan is partial, boundary violations are found
+            (<code>--check-boundaries</code>), or newly introduced baselined <code>--cycles</code> /
+            <code>--deps</code> findings remain. See <a href="#exit-codes">exit codes</a>.
+          </dd>
           <dt><code>-h</code>, <code>--help</code></dt>
           <dd>Print usage and exit.</dd>
         </dl>
@@ -387,9 +403,9 @@
           <dd>
             Default entry selection for reachability and <code>--path</code> queries. Ignored when running standalone
             non-entry queries (<code>--symbol</code>, <code>--callers</code>, <code>--callees</code>,
-            <code>--changed-since</code>, <code>--diff</code>) so configured entry defaults do not conflict with ad-hoc
-            queries. Passing any entry-selecting CLI flag replaces the config’s entry-selecting fields instead of mixing
-            them.
+            <code>--cycles</code>, <code>--check-boundaries</code>, <code>--deps</code>, <code>--changed-since</code>,
+            <code>--diff</code>) so configured entry defaults do not conflict with ad-hoc queries. Passing any
+            entry-selecting CLI flag replaces the config’s entry-selecting fields instead of mixing them.
           </dd>
           <dt><code>entryExports</code>, <code>includeReads</code> (<code>boolean</code>)</dt>
           <dd>
@@ -403,8 +419,9 @@
           </dd>
           <dt><code>strict</code> (<code>boolean</code>)</dt>
           <dd>
-            Exit with code 2 on partial scans (or boundary violations with <code>--check-boundaries</code>) when enabled
-            in either config or CLI (<code>--strict</code>).
+            Exit with code 2 on partial scans, boundary violations (<code>--check-boundaries</code>), or newly
+            introduced baselined <code>--cycles</code> / <code>--deps</code> findings when enabled in either config or
+            CLI (<code>--strict</code>).
           </dd>
           <dt><code>boundaries</code> (<code>{ rules?, noCycles?, includeTypeOnlyCycles? }</code>)</dt>
           <dd>
@@ -499,16 +516,18 @@
           </dd>
           <dt><code>check_boundaries</code></dt>
           <dd>
-            Checks module import boundary rules and optional <code>noCycles</code> using inline arguments or
+            Checks module import boundary rules and optional <code>noCycles</code> /
+            <code>includeTypeOnlyCycles</code> using inline <code>rules</code> (each with <code>name</code>,
+            <code>from</code>, <code>disallow</code>, optional <code>allowTypeOnly</code>, <code>message</code>) or
             <code>boundaries</code> from <code>code-inventory.json</code>, with optional
             <code>baselinePath</code> (saved <code>boundary-report</code> JSON report to suppress existing violations).
           </dd>
           <dt><code>dependency_audit</code></dt>
           <dd>
             Audits external package imports against root and workspace <code>package.json</code> manifests for unlisted
-            imports, <code>devDependencies</code> imported in production, and declared packages with no static source
-            imports found, with optional <code>baselinePath</code> (saved <code>dependency-audit</code> JSON report to
-            suppress existing findings).
+            imports, <code>devDependencies</code> imported in production, declared packages with no static source
+            imports found, and script/config references (<code>referencedOutsideImports</code>), with optional
+            <code>baselinePath</code> (saved <code>dependency-audit</code> JSON report to suppress existing findings).
           </dd>
           <dt><code>module_graph</code></dt>
           <dd>
@@ -519,8 +538,8 @@
           </dd>
           <dt><code>diff_inventories</code></dt>
           <dd>
-            Compares a saved <code>schemaVersion</code> 1 inventory JSON snapshot (<code>beforePath</code>) against
-            either the live scanned directory or a second saved snapshot (<code>afterPath</code>).
+            Compares a required saved <code>schemaVersion</code> 1 inventory JSON snapshot (<code>beforePath</code>)
+            against either the live scanned directory or an optional second saved snapshot (<code>afterPath</code>).
           </dd>
         </dl>
         <h2 id="exit-codes">Exit codes</h2>
@@ -650,22 +669,25 @@
         <p>
           The package root exports scan, createScanner, loadConfig, createMcpServer, usages, findings, callers, callees,
           moduleCycles, checkBoundaries, dependencyAudit, loadBaselineReport, filterBoundariesBaseline,
-          filterCyclesBaseline, filterDepsBaseline, reachability, packageEntries, frameworkEntries, FRAMEWORK_PRESETS,
-          entryPath, and diffInventories. scan reads a directory synchronously; createScanner(root, options?) returns a
-          reusable incremental scanner (<code>scan()</code>, <code>reset()</code>) that reuses unchanged TypeScript ASTs
-          and programs across edits. loadConfig(directory, explicitPath?) reads and strictly validates a static JSON
-          ProjectConfig from explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in
-          directory (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server
-          with handleMessage(rawLine), close(), incremental snapshot caching, and optional <code>watch</code> mode. The
-          other queries operate on its inventory or reachability report, except packageEntries(directory, inventory),
-          which also reads the matching manifest and build configuration. callers(inventory, selector, options?) and
-          callees(inventory, selector, options?) traverse resolved call, construction, and JSX edges in reverse or
-          forward breadth-first order with an optional <code>{ maxDepth }</code> limit. workspaceEntries(directory,
-          inventory) reads <code>package.json</code> <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and
-          returns manifest origins. nextRouteEntries(inventory) returns route files and handler IDs.
-          nextAppEntries(inventory) returns Next.js App Router convention files and directly resolved callable framework
-          export IDs. changeImpact(directory, base, inventory) queries Git against the current matching scan and returns
-          the structured change report. diffInventories(before, after) compares two snapshots structurally without
+          filterCyclesBaseline, filterDepsBaseline, reachability, packageEntries, workspaceEntries, nextRouteEntries,
+          nextAppEntries, frameworkEntries, FRAMEWORK_PRESETS, entryPath, changeImpact, and diffInventories. scan reads
+          a directory synchronously; createScanner(root, options?) returns a reusable incremental scanner
+          (<code>scan(options?)</code>, <code>reset()</code>) that reuses unchanged TypeScript ASTs and programs across
+          edits. loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig from
+          explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
+          (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with
+          handleMessage(rawLine), close(), incremental snapshot caching, and optional <code>watch</code> mode. Pure
+          query functions operate solely on an inventory or reachability report, while <code>packageEntries</code>,
+          <code>workspaceEntries</code>, <code>frameworkEntries</code>, <code>dependencyAudit</code>,
+          <code>changeImpact</code>, and <code>loadBaselineReport</code> also read manifests, HTML/config files, saved
+          reports, or Git history from disk. callers(inventory, selector, options?) and callees(inventory, selector,
+          options?) traverse resolved call, construction, and JSX edges in reverse or forward breadth-first order with
+          an optional <code>{ maxDepth }</code> limit. workspaceEntries(directory, inventory) reads
+          <code>package.json</code> <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and returns manifest
+          origins. nextRouteEntries(inventory) returns route files and handler IDs. nextAppEntries(inventory) returns
+          Next.js App Router convention files and directly resolved callable framework export IDs.
+          changeImpact(directory, base, inventory) queries Git against the current matching scan and returns the
+          structured change report. diffInventories(before, after) compares two snapshots structurally without
           rescanning. Pass the packageEntries result to reachability. entryPath(report, symbolId) returns the ordered
           nodes of one shortest path, including the selected file or invocation root and target, or null for an
           unreached ID. Select the ID with usages. Each non-root node carries the edge kind and source location.
@@ -699,17 +721,23 @@
           </dd>
           <dt>Entry query</dt>
           <dd>
-            In 0.3.0 this report has no <code>schemaVersion</code>. Validate it against the schema’s
-            <code>entryReport</code> definition. File roots appear in <code>entries</code>. The optional
+            Saved <code>0.3.0</code> entry reports omit <code>schemaVersion</code>; validate entry reports against the
+            schema’s <code>entryReport</code> definition. File roots appear in <code>entries</code>. The optional
             <code>entrySymbols</code> lists assumed invocation roots (from <code>--entry-symbol</code>,
-            <code>--next-routes</code>, <code>--next-app</code>, or <code>--entry-exports</code>). Use
-            <code>reached</code> to reconstruct paths and <code>declarations</code> to look up reachability status. When
-            unreached declarations are read from reached code, the optional <code>indirectlyReferenced</code> array
-            lists each declaration and its reading sites (omitted when empty). When analyzed files have no reached
-            module node or declaration, the optional <code>unreachedFiles</code> array lists them (omitted when empty).
-            Step kinds in <code>reached[].via.kind</code> include module edges, <code>call</code>,
-            <code>construct</code>, <code>jsx</code>, and (with <code>--include-reads</code>) <code>read</code>;
-            <code>changes[].tests[].path[].kind</code> in change-impact reports includes <code>call</code>,
+            <code>--next-routes</code>, <code>--next-app</code>, <code>--preset</code>, or
+            <code>--entry-exports</code>). Use <code>reached</code> to reconstruct paths and
+            <code>declarations</code> to look up reachability status. When unreached declarations are read from reached
+            code, the optional <code>indirectlyReferenced</code> array lists each declaration and its reading sites
+            (omitted when empty). When analyzed files have no reached module node or declaration, the optional
+            <code>unreachedFiles</code> array lists them (omitted when empty). Step kinds in
+            <code>reached[].via.kind</code> include module edges, <code>call</code>, <code>construct</code>,
+            <code>jsx</code>, and (with <code>--include-reads</code>) <code>read</code>.
+          </dd>
+          <dt>Change impact</dt>
+          <dd>
+            Require <code>schemaVersion === 1</code> and <code>kind === 'change-impact'</code>. Read <code>base</code>,
+            <code>baseTree</code>, optional <code>headTree</code> (present for commit ranges), <code>notes[]</code>, and
+            <code>changes[]</code>; step kinds in <code>changes[].tests[].path[].kind</code> include <code>call</code>,
             <code>construct</code>, and <code>jsx</code>.
           </dd>
           <dt>Entry path query</dt>
@@ -740,20 +768,24 @@
             Require <code>schemaVersion === 1</code> and <code>kind === 'module-cycles'</code>. Read
             <code>cycles[]</code> for strongly connected components, each with sorted <code>files</code>, one shortest
             closed <code>path</code>, and internal <code>edges</code> (<code>from</code>, <code>to</code>,
-            <code>kind</code>, <code>specifier</code>, and <code>location</code>).
+            <code>kind</code>, <code>specifier</code>, and <code>location</code>), plus optional
+            <code>baseline</code> (<code>snapshotId</code> and <code>suppressed</code> count) when filtered against a
+            baseline.
           </dd>
           <dt>Boundary report</dt>
           <dd>
             Require <code>schemaVersion === 1</code> and <code>kind === 'boundary-report'</code>. Read
-            <code>rulesChecked</code> and <code>violations[]</code> (each with <code>rule</code>, <code>kind</code>
-            <code>'forbidden-import'</code> or <code>'cycle'</code>, <code>from</code>, <code>to</code>,
-            <code>location</code>, and <code>message</code>).
+            <code>rulesChecked</code>, optional <code>baseline</code>, and <code>violations[]</code> (each with
+            <code>rule</code>, <code>kind</code> <code>'forbidden-import'</code> or <code>'cycle'</code>,
+            <code>from</code>, <code>to</code>, <code>location</code>, <code>message</code>, and optional
+            <code>specifier</code>, <code>moduleKind</code>, <code>files</code>, and <code>path</code>).
           </dd>
           <dt>Dependency audit</dt>
           <dd>
             Require <code>schemaVersion === 1</code> and <code>kind === 'dependency-audit'</code>. Read
-            <code>packages[]</code> for per-manifest <code>unlisted</code>, <code>devInProduction</code>, and
-            <code>noStaticImports</code> entries along with <code>limitations</code>.
+            <code>packages[]</code> for per-manifest <code>unlisted</code>, <code>devInProduction</code>,
+            <code>noStaticImports</code>, and optional <code>referencedOutsideImports</code> entries along with
+            <code>limitations</code> and optional <code>baseline</code>.
           </dd>
         </dl>
         <p>

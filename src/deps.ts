@@ -4,9 +4,10 @@ import { posix, resolve } from 'node:path';
 import picomatch from 'picomatch/posix.js';
 import ts from 'typescript';
 import type { BaselineSummary } from './baseline.ts';
-import { compare, discover, portablePath, scopeOf } from './discovery.ts';
+import { compare, discover, portablePath } from './discovery.ts';
 import type { Inventory, Location, Scope } from './model.ts';
 import { parsePnpmWorkspacePackages } from './pnpm-workspace.ts';
+import { fileRules, type ScanOptions } from './projects.ts';
 import { escapeMarkdown } from './report.ts';
 
 export interface DependencyUsageSite {
@@ -232,6 +233,48 @@ function addEvidence(map: Map<string, Set<string>>, pkgName: string, source: str
   else map.set(pkgName, new Set([source]));
 }
 
+const SHELL_BUILTINS = new Set([
+  'node',
+  'npm',
+  'npx',
+  'pnpm',
+  'pnpx',
+  'yarn',
+  'bun',
+  'bunx',
+  'sh',
+  'bash',
+  'zsh',
+  'git',
+  'rm',
+  'cp',
+  'mv',
+  'mkdir',
+  'cat',
+  'echo',
+  'test',
+  'env',
+  'cd',
+  'ls',
+  'find',
+  'grep',
+  'sed',
+  'awk',
+  'curl',
+  'chmod',
+  'true',
+  'false',
+  'exit',
+]);
+
+const WRAPPER_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
+  npx: new Set(['-p', '--package', '-c', '--call', '--prefix', '--userconfig']),
+  pnpx: new Set(['-p', '--package', '-c', '--call']),
+  bunx: new Set(['-p', '--package']),
+  env: new Set(['-u', '--unset', '-C', '--chdir']),
+  exec: new Set(['-p', '--package', '-c', '--call']),
+};
+
 function buildBinaryMap(directory: string, packageDir: string, declared: Set<string>): Map<string, Set<string>> {
   const bins = new Map<string, Set<string>>();
   const mapBin = (binName: string, pkgName: string) => {
@@ -241,11 +284,13 @@ function buildBinaryMap(directory: string, packageDir: string, declared: Set<str
   };
 
   for (const pkgName of declared) {
+    if (pkgName.startsWith('@types/')) continue;
     const unscoped = pkgName.startsWith('@') ? (pkgName.split('/')[1] ?? '') : pkgName;
-    if (unscoped) mapBin(unscoped, pkgName);
+    let resolvedInstalledManifest = false;
     for (const nodeModulesRoot of [packageDir, directory]) {
       const pkgJsonPath = resolve(nodeModulesRoot, 'node_modules', ...pkgName.split('/'), 'package.json');
       if (!existsSync(pkgJsonPath)) continue;
+      resolvedInstalledManifest = true;
       try {
         const parsed = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as { bin?: unknown };
         if (typeof parsed.bin === 'string' && unscoped) {
@@ -260,6 +305,9 @@ function buildBinaryMap(directory: string, packageDir: string, declared: Set<str
         // Ignore unreadable dependency manifests.
       }
     }
+    if (!resolvedInstalledManifest && !pkgName.startsWith('@') && unscoped && !SHELL_BUILTINS.has(unscoped)) {
+      mapBin(unscoped, pkgName);
+    }
   }
 
   for (const [binName, packages] of Object.entries(WELL_KNOWN_BINARIES)) {
@@ -270,32 +318,103 @@ function buildBinaryMap(directory: string, packageDir: string, declared: Set<str
   return bins;
 }
 
+function splitShellSegments(script: string): string[][] {
+  const segments: string[][] = [];
+  let tokens: string[] = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+
+  const pushToken = () => {
+    if (current.length > 0) {
+      tokens.push(current);
+      current = '';
+    }
+  };
+  const pushSegment = () => {
+    pushToken();
+    if (tokens.length > 0) {
+      segments.push(tokens);
+      tokens = [];
+    }
+  };
+
+  for (let i = 0; i < script.length; i++) {
+    const ch = script[i]!;
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && !inSingle) {
+      escaped = true;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      if (ch === ';' || ch === '\n' || ch === '\r') {
+        pushSegment();
+        continue;
+      }
+      if (ch === '|' || ch === '&') {
+        if (script[i + 1] === ch) i++;
+        pushSegment();
+        continue;
+      }
+      if (/\s/.test(ch)) {
+        pushToken();
+        continue;
+      }
+    }
+    current += ch;
+  }
+  pushSegment();
+  return segments;
+}
+
 function extractCommandNames(script: string): string[] {
   const commands: string[] = [];
-  const segments = script.split(/(?:&&|\|\||[;|\r\n]+)/);
-  for (const segment of segments) {
-    const rawTokens = segment.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g);
-    if (!rawTokens) continue;
-    const tokens = rawTokens.map((token) => token.replace(/^["']|["']$/g, ''));
+  for (const rawTokens of splitShellSegments(script)) {
+    const tokens = rawTokens
+      .map((token) => token.replace(/^\(+/, '').replace(/\)+$/, ''))
+      .filter((token) => token.length > 0);
     let i = 0;
     while (i < tokens.length) {
       const token = tokens[i]!;
+      if (token === '!' || token === '--') {
+        i++;
+        continue;
+      }
       if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
         i++;
         continue;
       }
       if (SCRIPT_WRAPPERS.has(token)) {
+        const valueFlags = WRAPPER_VALUE_FLAGS[token];
         i++;
-        while (i < tokens.length && tokens[i]!.startsWith('-')) i++;
+        while (i < tokens.length && tokens[i]!.startsWith('-')) {
+          const flag = tokens[i]!;
+          i++;
+          if (valueFlags?.has(flag) && i < tokens.length) i++;
+        }
         continue;
       }
       if ((token === 'npm' || token === 'pnpm' || token === 'yarn') && tokens[i + 1] === 'exec') {
+        const valueFlags = WRAPPER_VALUE_FLAGS.exec;
         i += 2;
-        while (i < tokens.length && tokens[i]!.startsWith('-')) i++;
-        continue;
-      }
-      if (token === '--') {
-        i++;
+        while (i < tokens.length && tokens[i]!.startsWith('-')) {
+          const flag = tokens[i]!;
+          i++;
+          if (valueFlags?.has(flag) && i < tokens.length) i++;
+        }
         continue;
       }
       const base = token.replace(/^.*[/\\]/, '');
@@ -304,6 +423,22 @@ function extractCommandNames(script: string): string[] {
     }
   }
   return commands;
+}
+
+function resolveEslintCandidates(spec: string, kind: 'config' | 'plugin'): string[] {
+  const prefix = kind === 'config' ? 'eslint-config-' : 'eslint-plugin-';
+  const barePkg = kind === 'config' ? 'eslint-config' : 'eslint-plugin';
+  if (spec.startsWith('@')) {
+    const parts = spec.split('/');
+    const scope = parts[0]!;
+    const rest = parts[1];
+    if (!rest) return [`${scope}/${barePkg}`];
+    if (rest === barePkg || rest.startsWith(prefix)) return [`${scope}/${rest}`];
+    return [`${scope}/${prefix}${rest}`, `${scope}/${barePkg}`, `${scope}/${rest}`];
+  }
+  const first = spec.split('/')[0]!;
+  if (first.startsWith(prefix)) return [first];
+  return [`${prefix}${first}`];
 }
 
 function collectScriptAndConfigEvidence(
@@ -365,17 +500,29 @@ function collectScriptAndConfigEvidence(
     const exts = typeof cfg.extends === 'string' ? [cfg.extends] : Array.isArray(cfg.extends) ? cfg.extends : [];
     for (const ext of exts) {
       if (typeof ext !== 'string') continue;
-      const { name } = packageNameOf(ext.replace(/^plugin:/, ''));
-      if (name && declared.has(name)) addEvidence(evidence, name, `${manifest.manifest}:eslintConfig`);
-      const prefixed = `eslint-config-${ext}`;
-      if (declared.has(prefixed)) addEvidence(evidence, prefixed, `${manifest.manifest}:eslintConfig`);
+      if (ext.startsWith('eslint:')) continue;
+      if (ext.startsWith('plugin:')) {
+        const pluginSpec = ext.slice('plugin:'.length);
+        const slashIdx = pluginSpec.lastIndexOf('/');
+        const pluginName = slashIdx > 0 ? pluginSpec.slice(0, slashIdx) : pluginSpec;
+        for (const candidate of resolveEslintCandidates(pluginName, 'plugin')) {
+          if (declared.has(candidate)) addEvidence(evidence, candidate, `${manifest.manifest}:eslintConfig`);
+        }
+        continue;
+      }
+      const candidates = [...resolveEslintCandidates(ext, 'config')];
+      const { name } = packageNameOf(ext);
+      if (name) candidates.push(name);
+      for (const candidate of candidates) {
+        if (declared.has(candidate)) addEvidence(evidence, candidate, `${manifest.manifest}:eslintConfig`);
+      }
     }
     if (Array.isArray(cfg.plugins)) {
       for (const plugin of cfg.plugins) {
         if (typeof plugin !== 'string') continue;
-        const candidates = plugin.startsWith('@')
-          ? [plugin, `${plugin}/eslint-plugin`]
-          : [plugin, `eslint-plugin-${plugin}`];
+        const candidates = [...resolveEslintCandidates(plugin, 'plugin')];
+        const { name } = packageNameOf(plugin);
+        if (name) candidates.push(name);
         for (const candidate of candidates) {
           if (declared.has(candidate)) addEvidence(evidence, candidate, `${manifest.manifest}:eslintConfig`);
         }
@@ -424,7 +571,13 @@ function collectScriptAndConfigEvidence(
         if (Array.isArray(types)) {
           for (const typeEntry of types) {
             if (typeof typeEntry !== 'string') continue;
-            for (const candidate of [typeEntry, typesPackageFor(typeEntry)]) {
+            const { name: pkgName } = packageNameOf(typeEntry);
+            const candidates = new Set<string>([typeEntry, typesPackageFor(typeEntry)]);
+            if (pkgName) {
+              candidates.add(pkgName);
+              candidates.add(typesPackageFor(pkgName));
+            }
+            for (const candidate of candidates) {
               if (declared.has(candidate)) addEvidence(evidence, candidate, `${relPath}:types`);
             }
           }
@@ -474,16 +627,26 @@ function collectScriptAndConfigEvidence(
   return evidence;
 }
 
+export interface DependencyAuditOptions {
+  /** Optional custom scope glob overrides matching scan options (for files with no local declarations or references). */
+  scopes?: ScanOptions['scopes'];
+}
+
 /**
  * Audit external package imports in an inventory against `package.json` manifests (root and workspaces).
  * Reports unlisted imports, production runtime imports of devDependencies, and declared packages with no static source imports.
  */
-export function dependencyAudit(directory: string, inventory: Inventory): DependencyAuditReport {
+export function dependencyAudit(
+  directory: string,
+  inventory: Inventory,
+  options?: DependencyAuditOptions,
+): DependencyAuditReport {
   const manifests = discoverManifests(directory);
   const byMember = new Map(manifests.map((m) => [m.member, m]));
   const workspacePackageNames = new Set(manifests.flatMap((m) => (m.name ? [m.name] : [])));
   const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
 
+  const fallbackRules = fileRules(options?.scopes ? { scopes: options.scopes } : {});
   const fileScopes = new Map<string, Scope>();
   for (const symbol of inventory.symbols) {
     if (!fileScopes.has(symbol.location.file)) fileScopes.set(symbol.location.file, symbol.scope);
@@ -491,7 +654,7 @@ export function dependencyAudit(directory: string, inventory: Inventory): Depend
   for (const ref of inventory.references) {
     if (!fileScopes.has(ref.location.file)) fileScopes.set(ref.location.file, ref.scope);
   }
-  const scopeForFile = (file: string): Scope => fileScopes.get(file) ?? scopeOf(file);
+  const scopeForFile = (file: string): Scope => fileScopes.get(file) ?? fallbackRules.scope(file);
 
   function ownerOf(file: string): ParsedManifest | undefined {
     let dir = posix.dirname(file);
