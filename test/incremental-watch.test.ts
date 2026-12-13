@@ -119,6 +119,83 @@ describe('incremental scanner (createScanner)', () => {
     const second = scanner.scan();
     expect(second).toEqual(scan(root));
   });
+
+  it('invalidates cached SourceFiles when moduleDetection changes and detects resolveJsonModule JSON edits', () => {
+    const root = makeTempProject({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleDetection: 'auto',
+          resolveJsonModule: true,
+          strict: true,
+        },
+      }),
+      'src/script.ts': 'const sharedGlobal = 1;\n',
+      'src/consumer.ts': 'const value = sharedGlobal;\nvoid value;\n',
+      'src/data.json': JSON.stringify({ count: 1 }),
+      'src/reader.ts': "import data from './data.json' with { type: 'json' };\nexport const n: number = data.count;\n",
+    });
+
+    const scanner = createScanner(root);
+    expect(scanner.scan()).toEqual(scan(root));
+
+    // Edit imported JSON file -> incremental scan must catch the new type diagnostic.
+    writeFileSync(join(root, 'src/data.json'), JSON.stringify({ count: 'wrong' }));
+    const afterJsonEdit = scanner.scan();
+    expect(afterJsonEdit).toEqual(scan(root));
+    expect(afterJsonEdit.diagnostics.length).toBeGreaterThan(0);
+
+    // Change moduleDetection from auto -> force -> script.ts becomes a module and TS2304 appears.
+    writeFileSync(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleDetection: 'force',
+          resolveJsonModule: true,
+          strict: true,
+        },
+      }),
+    );
+    const afterModuleDetection = scanner.scan();
+    expect(afterModuleDetection).toEqual(scan(root));
+    expect(afterModuleDetection.diagnostics.some((d) => d.code === 'TS2304')).toBe(true);
+  });
+
+  it('preserves resolvedJavaScript diagnostic programs across multi-project incremental scans', () => {
+    const root = makeTempProject({
+      'tsconfig.json': JSON.stringify({
+        files: [],
+        references: [{ path: './packages/a' }, { path: './packages/b' }],
+      }),
+      'packages/a/tsconfig.json': JSON.stringify({
+        compilerOptions: { composite: true, allowJs: true, module: 'NodeNext', target: 'ES2022' },
+        include: ['codec.js', 'codec.d.ts', 'main.js'],
+      }),
+      'packages/a/codec.js': 'export function decode(x) { return x; }\n',
+      'packages/a/codec.d.ts': 'export declare function decode(x: string): string;\n',
+      'packages/a/main.js': "import { decode } from './codec.js';\nexport const decoded = decode('ok');\n",
+      'packages/b/tsconfig.json': JSON.stringify({
+        compilerOptions: { composite: true, allowJs: true, module: 'NodeNext', target: 'ES2022', strict: true },
+        include: ['other.ts'],
+      }),
+      'packages/b/other.ts': "import { decoded } from '../a/main.js';\nexport const bad: number = decoded;\n",
+    });
+
+    const scanner = createScanner(root);
+    const first = scanner.scan();
+    expect(first).toEqual(scan(root));
+
+    // Edit only packages/b/other.ts while packages/a/main.js stays cached via oldProgram.
+    writeFileSync(
+      join(root, 'packages/b/other.ts'),
+      "import { decoded } from '../a/main.js';\nexport const bad: number = decoded;\nexport const extra = 1;\n",
+    );
+    const second = scanner.scan();
+    expect(second).toEqual(scan(root));
+  });
 });
 
 describe('MCP watch mode (--watch / watch: true)', () => {
@@ -194,5 +271,33 @@ describe('MCP watch mode (--watch / watch: true)', () => {
     expect(response.id).toBe(1);
     const data = JSON.parse(response.result.content[0]!.text) as { analyzedFiles: number };
     expect(data.analyzedFiles).toBe(4);
+  });
+
+  it('does not advertise baselinePath on scan_summary and evicts superseded config sessions on revert', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcp-session-evict-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    cpSync(basic, dir, { recursive: true });
+
+    const server = createMcpServer({ directory: dir });
+    const listed = JSON.parse(
+      server.handleMessage(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))!,
+    ) as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[] } };
+    const scanSummaryTool = listed.result.tools.find((tool) => tool.name === 'scan_summary');
+    expect(scanSummaryTool?.inputSchema.properties).not.toHaveProperty('baselinePath');
+
+    // Snapshot under config A (no exclude) -> switch to config B (exclude spec.test.ts) + edit file -> revert to config A.
+    const first = callSummary(server);
+    writeFileSync(join(dir, 'code-inventory.json'), JSON.stringify({ exclude: ['spec.test.ts'] }));
+    const defs = join(dir, 'definitions.ts');
+    writeFileSync(defs, readFileSync(defs, 'utf8') + '\nexport function afterConfigSwap(): number { return 1; }\n');
+    const underB = callSummary(server, { refresh: true });
+    expect(underB.excludedFiles).toBe(1);
+
+    // Revert config back to A (delete code-inventory.json) and refresh -> must NOT serve ancient session A.
+    unlinkSync(join(dir, 'code-inventory.json'));
+    const reverted = callSummary(server, { refresh: true });
+    expect(reverted.excludedFiles).toBe(0);
+    expect(reverted.snapshotId).not.toBe(first.snapshotId);
+    expect(reverted.symbolCount).toBe(first.symbolCount + 1);
   });
 });

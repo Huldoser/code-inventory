@@ -26,7 +26,7 @@ const javascriptDeclarations = new Map([
 
 export interface Scanner {
   /** Run an incremental scan, reusing unchanged TypeScript ASTs and programs across calls. */
-  scan(): Inventory;
+  scan(options?: { force?: boolean }): Inventory;
   /** Clear all cached snapshots, parsed source files, and TypeScript programs. */
   reset(): void;
 }
@@ -42,6 +42,8 @@ interface IncrementalState {
   programs: Map<string, ts.Program>;
   diagnosticPrograms: Map<string, ts.Program>;
   redirectedReferences: Map<string, Map<string, ts.ResolvedProjectReference | undefined>>;
+  resolvedJavaScriptFiles: Map<string, Set<string>>;
+  projectConfigHashes: Map<string, string>;
   lastInputSignature: string | null;
   lastInventory: Inventory | null;
 }
@@ -52,14 +54,20 @@ function createIncrementalState(): IncrementalState {
     programs: new Map(),
     diagnosticPrograms: new Map(),
     redirectedReferences: new Map(),
+    resolvedJavaScriptFiles: new Map(),
+    projectConfigHashes: new Map(),
     lastInputSignature: null,
     lastInventory: null,
   };
 }
 
-function scriptTargetKey(languageVersionOrOptions: ts.ScriptTarget | ts.CreateSourceFileOptions): string {
-  if (typeof languageVersionOrOptions === 'number') return String(languageVersionOrOptions);
-  return `${languageVersionOrOptions.languageVersion}:${languageVersionOrOptions.impliedNodeFormat ?? ''}:${languageVersionOrOptions.jsDocParsingMode ?? ''}:${languageVersionOrOptions.setExternalModuleIndicator ? '1' : '0'}`;
+function scriptTargetKey(
+  languageVersionOrOptions: ts.ScriptTarget | ts.CreateSourceFileOptions,
+  options: ts.CompilerOptions,
+): string {
+  const compilerFlavor = `${options.moduleDetection ?? ''}:${options.jsx ?? ''}:${options.module ?? ''}:${options.target ?? ''}`;
+  if (typeof languageVersionOrOptions === 'number') return `${languageVersionOrOptions}|${compilerFlavor}`;
+  return `${languageVersionOrOptions.languageVersion}:${languageVersionOrOptions.impliedNodeFormat ?? ''}:${languageVersionOrOptions.jsDocParsingMode ?? ''}:${languageVersionOrOptions.setExternalModuleIndicator ? '1' : '0'}|${compilerFlavor}`;
 }
 
 function isReadOnlyExternalFile(fileName: string): boolean {
@@ -67,14 +75,27 @@ function isReadOnlyExternalFile(fileName: string): boolean {
   return normalized.includes('/node_modules/');
 }
 
-function auxiliarySignature(root: string): string {
+function auxiliarySignature(root: string, projects: readonly Project[], discoveredSet: Set<string>): string {
   const entries: string[] = [];
-  const manifests = discover(root, (name) => name === 'package.json' || name === 'pnpm-workspace.yaml');
-  for (const file of manifests) {
+  const auxFiles = discover(root, (name) => name.endsWith('.json') || name === 'pnpm-workspace.yaml');
+  for (const file of auxFiles) {
     try {
-      entries.push(`m:${portablePath(root, file)}:${hashFile(file)}`);
+      entries.push(`a:${portablePath(root, file)}:${hashFile(file)}`);
     } catch {
       // Ignore files deleted mid-scan.
+    }
+  }
+  const externalFiles = new Set<string>();
+  for (const project of projects) {
+    for (const file of project.files) {
+      if (!discoveredSet.has(file)) externalFiles.add(file);
+    }
+  }
+  for (const file of [...externalFiles].sort(compare)) {
+    try {
+      entries.push(`x:${portablePath(root, file)}:${hashFile(file)}`);
+    } catch {
+      entries.push(`x:${portablePath(root, file)}:missing`);
     }
   }
   for (const extra of ['node_modules', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']) {
@@ -98,14 +119,16 @@ function auxiliarySignature(root: string): string {
 export function createScanner(rootDirectory: string, settings: ScanOptions = {}): Scanner {
   const state = createIncrementalState();
   return {
-    scan(): Inventory {
-      return runScan(rootDirectory, settings, state);
+    scan(scanOptions?: { force?: boolean }): Inventory {
+      return runScan(rootDirectory, settings, state, Boolean(scanOptions?.force));
     },
     reset(): void {
       state.sourceFiles.clear();
       state.programs.clear();
       state.diagnosticPrograms.clear();
       state.redirectedReferences.clear();
+      state.resolvedJavaScriptFiles.clear();
+      state.projectConfigHashes.clear();
       state.lastInputSignature = null;
       state.lastInventory = null;
     },
@@ -117,9 +140,15 @@ export function scan(rootDirectory: string, settings: ScanOptions = {}): Invento
   return runScan(rootDirectory, settings);
 }
 
-function runScan(rootDirectory: string, settings: ScanOptions = {}, state?: IncrementalState): Inventory {
+function runScan(
+  rootDirectory: string,
+  settings: ScanOptions = {},
+  state?: IncrementalState,
+  force = false,
+): Inventory {
   const root = realpathSync(rootDirectory);
   const discovered = discover(root);
+  const discoveredSet = new Set(discovered);
   const rules = fileRules(settings);
   const projects = loadProjects(root, settings.projects);
   const fileRecords = discovered.map((path) => ({
@@ -139,12 +168,18 @@ function runScan(rootDirectory: string, settings: ScanOptions = {}, state?: Incr
           entries: projects.entries.map((path) => portablePath(root, path)),
           projects: projects.ordered.flatMap((project) => (project.path ? [portablePath(root, project.path)] : [])),
           inputs: projects.inputs,
-          aux: auxiliarySignature(root),
+          aux: auxiliarySignature(root, projects.ordered, discoveredSet),
           skipTypecheck: Boolean(settings.skipTypecheck),
         }),
       )
     : null;
-  if (state && inputSignature !== null && state.lastInputSignature === inputSignature && state.lastInventory) {
+  if (
+    state &&
+    !force &&
+    inputSignature !== null &&
+    state.lastInputSignature === inputSignature &&
+    state.lastInventory
+  ) {
     return state.lastInventory;
   }
   const owners = projectOwners(projects.ordered);
@@ -177,8 +212,13 @@ function runScan(rootDirectory: string, settings: ScanOptions = {}, state?: Incr
   };
 
   const skipTypecheck = Boolean(settings.skipTypecheck);
+  const activeSourceKeys = state ? new Set<string>() : undefined;
+  const activeProjectKeys = state ? new Set<string>() : undefined;
+  const configInputsHash = state ? hash(JSON.stringify(projects.inputs)) : '';
   for (const diagnostic of projects.diagnostics) addCompilerDiagnostic(diagnostic);
-  for (const project of projects.ordered)
+  for (const project of projects.ordered) {
+    const projectKey = project.path ?? '<default>';
+    activeProjectKeys?.add(projectKey);
     analyze(project, {
       root,
       owners,
@@ -188,8 +228,31 @@ function runScan(rootDirectory: string, settings: ScanOptions = {}, state?: Incr
       skipTypecheck,
       inventory,
       state,
+      activeSourceKeys,
+      configInputsHash,
       addCompilerDiagnostic,
     });
+  }
+  if (state && activeSourceKeys && activeProjectKeys) {
+    for (const key of state.sourceFiles.keys()) {
+      if (!activeSourceKeys.has(key)) state.sourceFiles.delete(key);
+    }
+    for (const key of state.programs.keys()) {
+      if (!activeProjectKeys.has(key)) state.programs.delete(key);
+    }
+    for (const key of state.diagnosticPrograms.keys()) {
+      if (!activeProjectKeys.has(key)) state.diagnosticPrograms.delete(key);
+    }
+    for (const key of state.redirectedReferences.keys()) {
+      if (!activeProjectKeys.has(key)) state.redirectedReferences.delete(key);
+    }
+    for (const key of state.resolvedJavaScriptFiles.keys()) {
+      if (!activeProjectKeys.has(key)) state.resolvedJavaScriptFiles.delete(key);
+    }
+    for (const key of state.projectConfigHashes.keys()) {
+      if (!activeProjectKeys.has(key)) state.projectConfigHashes.delete(key);
+    }
+  }
   if (skipTypecheck) {
     diagnostics.push({
       code: 'typecheck-skipped',
@@ -259,12 +322,26 @@ interface AnalysisContext {
   skipTypecheck: boolean;
   inventory: Inventory;
   state: IncrementalState | undefined;
+  activeSourceKeys: Set<string> | undefined;
+  configInputsHash: string;
   addCompilerDiagnostic(diagnostic: ts.Diagnostic): void;
 }
 
 function analyze(
   project: Project,
-  { root, owners, eligible, analyzed, rules, skipTypecheck, inventory, state, addCompilerDiagnostic }: AnalysisContext,
+  {
+    root,
+    owners,
+    eligible,
+    analyzed,
+    rules,
+    skipTypecheck,
+    inventory,
+    state,
+    activeSourceKeys,
+    configInputsHash,
+    addCompilerDiagnostic,
+  }: AnalysisContext,
 ): void {
   const { symbols, diagnostics } = inventory;
   const rootNames = [...(project.path ? project.files : eligible)].filter(
@@ -282,7 +359,8 @@ function analyze(
   const baseHost = ts.createCompilerHost(options);
   const getSourceFile: ts.CompilerHost['getSourceFile'] = state
     ? (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
-        const key = `${fileName}\0${scriptTargetKey(languageVersionOrOptions)}`;
+        const key = `${fileName}\0${scriptTargetKey(languageVersionOrOptions, options)}`;
+        activeSourceKeys?.add(key);
         if (!shouldCreateNewSourceFile) {
           const cached = state.sourceFiles.get(key);
           if (cached) {
@@ -330,9 +408,16 @@ function analyze(
     options,
   );
   const resolvedModules = new Map<ts.Node, ts.ResolvedModuleFull | undefined>();
+  const configChanged = state ? state.projectConfigHashes.get(projectKey) !== configInputsHash : false;
+  if (state) state.projectConfigHashes.set(projectKey, configInputsHash);
   const redirectedReferences =
-    state?.redirectedReferences.get(projectKey) ?? new Map<string, ts.ResolvedProjectReference | undefined>();
+    state && !configChanged
+      ? (state.redirectedReferences.get(projectKey) ?? new Map<string, ts.ResolvedProjectReference | undefined>())
+      : new Map<string, ts.ResolvedProjectReference | undefined>();
   if (state) state.redirectedReferences.set(projectKey, redirectedReferences);
+  const projectJsFiles =
+    state && !configChanged ? (state.resolvedJavaScriptFiles.get(projectKey) ?? new Set<string>()) : new Set<string>();
+  if (state) state.resolvedJavaScriptFiles.set(projectKey, projectJsFiles);
   const oldProgram = state?.programs.get(projectKey);
   const program = ts.createProgram({
     ...programOptions,
@@ -341,11 +426,15 @@ function analyze(
       ...host,
       resolveModuleNameLiterals(literals, from, redirect, settings, source) {
         redirectedReferences.set(from, redirect);
+        projectJsFiles.delete(from);
         return literals.map((literal) => {
           const mode = ts.getModeForUsageLocation(source, literal, settings);
           const result = ts.resolveModuleName(literal.text, from, settings, host, resolutionCache, redirect, mode);
           const runtime = relativeJavaScript(from, literal.text, result.resolvedModule);
-          if (runtime) resolvedJavaScript = true;
+          if (runtime) {
+            resolvedJavaScript = true;
+            projectJsFiles.add(from);
+          }
           const resolvedModule = runtime ?? result.resolvedModule;
           resolvedModules.set(literal, resolvedModule);
           return runtime ? { ...result, resolvedModule: runtime } : result;
@@ -354,6 +443,11 @@ function analyze(
     },
   });
   if (state) state.programs.set(projectKey, program);
+  const programFileNames = new Set(program.getSourceFiles().map((source) => source.fileName));
+  for (const file of projectJsFiles) {
+    if (!programFileNames.has(file)) projectJsFiles.delete(file);
+  }
+  if (projectJsFiles.size > 0) resolvedJavaScript = true;
 
   function relativeJavaScript(from: string, specifier: string, resolved: ts.ResolvedModuleFull | undefined) {
     if (!resolved || !/\.d\.[cm]?ts$/.test(resolved.resolvedFileName) || !/^\.{1,2}\//.test(specifier)) return;
@@ -398,8 +492,9 @@ function analyze(
           host,
         })
       : program;
-  if (state && !skipTypecheck && resolvedJavaScript) {
-    state.diagnosticPrograms.set(projectKey, diagnosticProgram);
+  if (state) {
+    if (!skipTypecheck && resolvedJavaScript) state.diagnosticPrograms.set(projectKey, diagnosticProgram);
+    else state.diagnosticPrograms.delete(projectKey);
   }
   for (const diagnostic of [
     ...diagnosticProgram.getSyntacticDiagnostics(),
@@ -436,7 +531,7 @@ function analyze(
       ts.isIdentifier(node.name) &&
       node.body &&
       !(node.flags & ts.NodeFlags.GlobalAugmentation) &&
-      !hasModifier(node, ts.SyntaxKind.DeclareKeyword)
+      !isAmbient(node)
     )
       return 'namespace';
     return null;
@@ -498,7 +593,10 @@ function analyze(
       }
       if (named) {
         const compilerSymbol = checker.getSymbolAtLocation(named);
-        if (compilerSymbol) bySymbol.set(compilerSymbol, symbol);
+        // Preserve merged primary declarations (function, class, enum) when a namespace merges with them.
+        if (compilerSymbol && !(kind === 'namespace' && bySymbol.has(compilerSymbol))) {
+          bySymbol.set(compilerSymbol, symbol);
+        }
       }
       // Named expressions have both an inner name and an outer variable binding.
       if ((ts.isFunctionExpression(node) || ts.isClassExpression(node)) && ts.isVariableDeclaration(node.parent)) {
@@ -512,6 +610,13 @@ function analyze(
 
   function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
     return ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some((modifier) => modifier.kind === kind);
+  }
+
+  function isAmbient(node: ts.Node): boolean {
+    for (let current: ts.Node | undefined = node; current; current = current.parent) {
+      if (hasModifier(current, ts.SyntaxKind.DeclareKeyword)) return true;
+    }
+    return false;
   }
 
   function hasExportModifier(node: ts.Node): boolean {
@@ -547,6 +652,13 @@ function analyze(
     ): void {
       for (const statement of statements) {
         if (ts.isModuleDeclaration(statement) && statement.body) {
+          if (
+            !ts.isIdentifier(statement.name) ||
+            isAmbient(statement) ||
+            statement.flags & ts.NodeFlags.GlobalAugmentation
+          ) {
+            continue;
+          }
           let current: ts.ModuleDeclaration | ts.ModuleBody = statement;
           let nsContainer = containerId;
           while (ts.isModuleDeclaration(current) && current.body) {

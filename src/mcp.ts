@@ -141,11 +141,6 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        baselinePath: {
-          type: 'string',
-          description:
-            'Optional path to a saved schemaVersion 1 dependency-audit JSON report to suppress existing findings.',
-        },
         ...COMMON_SCAN_PROPERTIES,
       },
     },
@@ -656,24 +651,45 @@ function attachDirectoryWatchers(directory: string, onChange: (filename: string 
   } catch {
     // Fallback for platforms without recursive fs.watch: watch each non-excluded directory directly.
   }
-  const stack = [directory];
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    try {
-      const watcher = fsWatch(current, { persistent: false }, handle);
-      watcher.on('error', () => {
-        // Ignore transient watcher errors.
-      });
-      watchers.push(watcher);
-      for (const entry of readdirSync(current, { withFileTypes: true })) {
-        if (entry.isDirectory() && !WATCH_EXCLUDED_DIRS.has(entry.name)) {
-          stack.push(resolve(current, entry.name));
+  const watchedDirs = new Set<string>();
+  const watchSubtree = (rootDir: string) => {
+    const stack = [rootDir];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      if (watchedDirs.has(current)) continue;
+      try {
+        const watcher = fsWatch(current, { persistent: false }, (eventType, filename) => {
+          if (isIgnoredWatchPath(filename)) return;
+          if (filename) {
+            const candidate = resolve(current, String(filename));
+            if (!watchedDirs.has(candidate) && existsSync(candidate)) {
+              try {
+                // Attach watchers to newly created subdirectories when using non-recursive fallback.
+                readdirSync(candidate);
+                watchSubtree(candidate);
+              } catch {
+                // Not a directory or unreadable.
+              }
+            }
+          }
+          handle(eventType, filename);
+        });
+        watcher.on('error', () => {
+          // Ignore transient watcher errors.
+        });
+        watchedDirs.add(current);
+        watchers.push(watcher);
+        for (const entry of readdirSync(current, { withFileTypes: true })) {
+          if (entry.isDirectory() && !WATCH_EXCLUDED_DIRS.has(entry.name)) {
+            stack.push(resolve(current, entry.name));
+          }
         }
+      } catch {
+        // Ignore unreadable directories.
       }
-    } catch {
-      // Ignore unreadable directories.
     }
-  }
+  };
+  watchSubtree(directory);
   return watchers;
 }
 
@@ -776,8 +792,15 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     if (existing && !refresh && !existing.dirty) {
       return { directory: targetDir, config, inventory: existing.inventory };
     }
+    // Evict superseded scan-option sessions for the same directory to prevent stale reverts and memory leaks.
+    for (const [key, session] of sessions) {
+      if (key !== cacheKey && session.directory === targetDir) {
+        session.scanner.reset();
+        sessions.delete(key);
+      }
+    }
     const scanner = existing?.scanner ?? createScanner(targetDir, effectiveScanOptions);
-    const inventory = scanner.scan();
+    const inventory = scanner.scan({ force: refresh });
     sessions.set(cacheKey, { directory: targetDir, scanner, inventory, dirty: false });
     return { directory: targetDir, config, inventory };
   }

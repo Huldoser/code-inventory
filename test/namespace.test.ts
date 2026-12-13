@@ -57,8 +57,9 @@ describe('TypeScript namespace coverage', () => {
     expect(nestedNs?.kind).toBe('namespace');
     expect(nestedNs?.containerId).toBe(utilsNs?.id);
 
-    // Ambient `declare namespace` is omitted.
+    // Ambient `declare namespace` and its nested declarations are omitted.
     expect(inventory.symbols.find((s) => s.name === 'AmbientOnly')).toBeUndefined();
+    expect(inventory.symbols.find((s) => s.name === 'IGNORED')).toBeUndefined();
     expect(inventory.symbols.find((s) => s.name === 'PRIVATE_CONST')).toBeUndefined();
 
     // Exported consts and functions inside namespaces are inventoried with the namespace as containerId.
@@ -90,5 +91,55 @@ describe('TypeScript namespace coverage', () => {
     );
     const listed = JSON.parse(JSON.parse(raw!).result.content[0].text);
     expect(listed.symbols.map((s: { name: string }) => s.name).sort()).toEqual(['Nested', 'Utils']);
+  });
+
+  it('preserves merged function/class targets with namespaces and omits nested/dotted ambient namespaces', () => {
+    const root = makeTempProject({
+      'merged.ts': [
+        'export function greet(name: string): string { return name; }',
+        'export namespace greet {',
+        '  export const defaultName = "world";',
+        '}',
+        'export class Box {',
+        '  constructor(public v: number) {}',
+        '}',
+        'export namespace Box {',
+        '  export function zero(): Box { return new Box(0); }',
+        '}',
+        'declare namespace Outer.Inner {',
+        '  export namespace Deep {',
+        '    export const LEAKED: number;',
+        '  }',
+        '}',
+        'export function main() {',
+        '  const b = new Box(1);',
+        '  return greet(greet.defaultName) + b.v + Box.zero().v;',
+        '}',
+        '',
+      ].join('\n'),
+    });
+
+    const inventory = scan(root);
+    expect(inventory.diagnostics).toEqual([]);
+
+    // Ambient nested/dotted namespaces and their members are never inventoried.
+    for (const leaked of ['Outer', 'Inner', 'Deep', 'LEAKED']) {
+      expect(inventory.symbols.find((s) => s.name === leaked)).toBeUndefined();
+    }
+
+    // Merged function keeps direct call sites instead of being overwritten by the namespace.
+    const greetFn = inventory.symbols.find((s) => s.name === 'greet' && s.kind === 'function');
+    expect(greetFn).toBeDefined();
+    expect(usages(inventory, greetFn!.id).counts.directCallSites).toBe(1);
+
+    // Merged class constructor keeps construction sites.
+    const boxCtor = inventory.symbols.find((s) => s.kind === 'constructor');
+    expect(boxCtor).toBeDefined();
+    expect(usages(inventory, boxCtor!.id).counts.constructorSites).toBe(2);
+
+    // Namespace members remain inventoried and referenced.
+    const defaultName = inventory.symbols.find((s) => s.name === 'defaultName' && s.kind === 'variable');
+    expect(defaultName).toBeDefined();
+    expect(usages(inventory, defaultName!.id).counts.references).toBeGreaterThanOrEqual(1);
   });
 });
