@@ -5,7 +5,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 import { loadProjects, projectOwners, fileRules } from './projects.ts';
 import type { Project, ScanOptions } from './projects.ts';
-import { compare, discover, hash, hashFile, portablePath } from './discovery.ts';
+import { compare, discover, hash, hashFile, normalizePath, portablePath } from './discovery.ts';
 import type { CodeSymbol, Diagnostic, Inventory, Location, ReferenceKind, SymbolKind } from './model.ts';
 
 const limitations = [
@@ -146,7 +146,8 @@ function runScan(
   state?: IncrementalState,
   force = false,
 ): Inventory {
-  const root = realpathSync(rootDirectory);
+  const rawRoot = realpathSync(rootDirectory);
+  const root = normalizePath(rawRoot);
   const discovered = discover(root);
   const discoveredSet = new Set(discovered);
   const rules = fileRules(settings);
@@ -268,7 +269,7 @@ function runScan(
     if (analyzed.has(file.path)) {
       file.status = 'analyzed';
       file.reason = null;
-      const owner = owners.get(resolve(root, file.path))?.path;
+      const owner = owners.get(normalizePath(resolve(root, file.path)))?.path;
       if (owner) file.project = portablePath(root, owner);
     }
   }
@@ -305,9 +306,11 @@ function runScan(
         column: character + 1,
       };
     }
+    let message = ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n').replaceAll(root, '.');
+    if (rawRoot !== root) message = message.replaceAll(rawRoot, '.');
     diagnostics.push({
       code: `TS${diagnostic.code}`,
-      message: ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n').replaceAll(root, '.'),
+      message,
       location: at,
     });
   }
@@ -359,7 +362,7 @@ function analyze(
   const baseHost = ts.createCompilerHost(options);
   const getSourceFile: ts.CompilerHost['getSourceFile'] = state
     ? (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
-        const key = `${fileName}\0${scriptTargetKey(languageVersionOrOptions, options)}`;
+        const key = `${normalizePath(fileName)}\0${scriptTargetKey(languageVersionOrOptions, options)}`;
         activeSourceKeys?.add(key);
         if (!shouldCreateNewSourceFile) {
           const cached = state.sourceFiles.get(key);
@@ -425,15 +428,16 @@ function analyze(
     host: {
       ...host,
       resolveModuleNameLiterals(literals, from, redirect, settings, source) {
-        redirectedReferences.set(from, redirect);
-        projectJsFiles.delete(from);
+        const normalizedFrom = normalizePath(from);
+        redirectedReferences.set(normalizedFrom, redirect);
+        projectJsFiles.delete(normalizedFrom);
         return literals.map((literal) => {
           const mode = ts.getModeForUsageLocation(source, literal, settings);
           const result = ts.resolveModuleName(literal.text, from, settings, host, resolutionCache, redirect, mode);
           const runtime = relativeJavaScript(from, literal.text, result.resolvedModule);
           if (runtime) {
             resolvedJavaScript = true;
-            projectJsFiles.add(from);
+            projectJsFiles.add(normalizedFrom);
           }
           const resolvedModule = runtime ?? result.resolvedModule;
           resolvedModules.set(literal, resolvedModule);
@@ -443,7 +447,7 @@ function analyze(
     },
   });
   if (state) state.programs.set(projectKey, program);
-  const programFileNames = new Set(program.getSourceFiles().map((source) => source.fileName));
+  const programFileNames = new Set(program.getSourceFiles().map((source) => normalizePath(source.fileName)));
   for (const file of projectJsFiles) {
     if (!programFileNames.has(file)) projectJsFiles.delete(file);
   }
@@ -455,25 +459,26 @@ function analyze(
     const extension = extname(specifier) as ts.Extension;
     const declarationExtension = javascriptDeclarations.get(extension);
     if (!declarationExtension) return;
-    const runtime = resolve(dirname(from), specifier);
+    const runtime = normalizePath(resolve(dirname(from), specifier));
     if (
       eligible.has(runtime) &&
-      resolved.resolvedFileName === runtime.slice(0, -extension.length) + declarationExtension
+      normalizePath(resolved.resolvedFileName) === runtime.slice(0, -extension.length) + declarationExtension
     )
       return { ...resolved, resolvedFileName: runtime, extension };
   }
   const checker = program.getTypeChecker();
   const sources = program
     .getSourceFiles()
-    .filter((source) => eligible.has(source.fileName))
-    .sort((a, b) => compare(a.fileName, b.fileName));
-  const sourceSet = new Set(sources.map((source) => source.fileName));
+    .filter((source) => eligible.has(normalizePath(source.fileName)))
+    .sort((a, b) => compare(normalizePath(a.fileName), normalizePath(b.fileName)));
+  const sourceSet = new Set(sources.map((source) => normalizePath(source.fileName)));
   const constructors = new Map<string, CodeSymbol>();
   const byNode = new Map<ts.Node, CodeSymbol>();
   const bySymbol = new Map<ts.Symbol, CodeSymbol>();
   const owned = sources.filter((source) => {
-    if (!owners.has(source.fileName)) owners.set(source.fileName, project);
-    return owners.get(source.fileName) === project;
+    const fileName = normalizePath(source.fileName);
+    if (!owners.has(fileName)) owners.set(fileName, project);
+    return owners.get(fileName) === project;
   });
   for (const source of sources) collectDeclarations(source, null);
   collectExportedVariables();
@@ -501,7 +506,8 @@ function analyze(
     ...diagnosticProgram.getOptionsDiagnostics(),
     ...(skipTypecheck ? [] : diagnosticProgram.getSemanticDiagnostics()),
   ]) {
-    if (!diagnostic.file || owners.get(diagnostic.file.fileName) === project) addCompilerDiagnostic(diagnostic);
+    if (!diagnostic.file || owners.get(normalizePath(diagnostic.file.fileName)) === project)
+      addCompilerDiagnostic(diagnostic);
   }
   function location(node: ts.Node): Location {
     const source = node.getSourceFile();
@@ -567,7 +573,7 @@ function analyze(
         scope: rules.scope(at.file),
         exportedAs: [],
       };
-      const ownedHere = owners.get(node.getSourceFile().fileName) === project;
+      const ownedHere = owners.get(normalizePath(node.getSourceFile().fileName)) === project;
       if (ownedHere) symbols.push(symbol);
       if (kind === 'constructor' && containerId) constructors.set(containerId, symbol);
       byNode.set(node, symbol);
@@ -716,7 +722,7 @@ function analyze(
     }
 
     for (const source of sources) {
-      visitStatements(source, owners.get(source.fileName) === project, source.statements, null, false);
+      visitStatements(source, owners.get(normalizePath(source.fileName)) === project, source.statements, null, false);
     }
   }
 
@@ -868,7 +874,7 @@ function analyze(
         options,
         host,
         resolutionCache,
-        redirectedReferences.get(sourceFile.fileName),
+        redirectedReferences.get(normalizePath(sourceFile.fileName)),
         mode,
       ).resolvedModule;
       const runtime = relativeJavaScript(sourceFile.fileName, specifier.text, raw);
@@ -951,7 +957,7 @@ function analyze(
         } else {
           const signature = checker.getResolvedSignature(node);
           const declaration = signature?.declaration;
-          if (!declaration || sourceSet.has(declaration.getSourceFile().fileName)) {
+          if (!declaration || sourceSet.has(normalizePath(declaration.getSourceFile().fileName))) {
             diagnostics.push({
               code: 'unresolved-call',
               message: 'Call target cannot be tied to a concrete project declaration.',

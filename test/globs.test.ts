@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, expect, it, onTestFinished } from 'vitest';
 import { reachability, scan, workspaceEntries } from '../src/index.ts';
 
@@ -106,7 +107,7 @@ it('prints no warnings from the library or the CLI when glob options are used', 
     'packages/b/index.ts': 'export function b() {}\n',
   });
   onTestFinished(() => rmSync(workspaces, { recursive: true, force: true }));
-  const library = resolve(import.meta.dirname, '../dist/index.js');
+  const library = pathToFileURL(resolve(import.meta.dirname, '../dist/index.js')).href;
   const script = `
     import { reachability, scan, workspaceEntries } from ${JSON.stringify(library)};
     const inventory = scan(process.argv[1], { exclude: ['src/b.ts'], scopes: { test: ['**/*.test.ts'] } });

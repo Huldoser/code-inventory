@@ -6,12 +6,18 @@ import type { Scope } from './model.ts';
 const excludedDirectories = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.next', '.nuxt', '.output']);
 export const sourceExtension = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 
+/** Normalize filesystem paths to forward slashes so Node and TypeScript paths match on every OS. */
+export function normalizePath(path: string): string {
+  const slashed = path.replaceAll('\\', '/');
+  return /^[a-z]:\//.test(slashed) ? slashed[0]!.toUpperCase() + slashed.slice(1) : slashed;
+}
+
 /** Return sorted source paths without following symlinks or traversing build/dependency folders. */
 export function discover(root: string, matches = (name: string) => sourceExtension.test(name)): string[] {
   const files: string[] = [];
   function walk(directory: string): void {
     for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => compare(a.name, b.name))) {
-      const path = resolve(directory, entry.name);
+      const path = normalizePath(resolve(directory, entry.name));
       if (entry.isDirectory() && !excludedDirectories.has(entry.name)) walk(path);
       else if (entry.isFile() && matches(entry.name)) files.push(path);
     }
