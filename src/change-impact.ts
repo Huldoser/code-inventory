@@ -199,15 +199,21 @@ export function changeImpact(directory: string, base: string, inventory: Invento
   const fields = rawFields ? rawFields.split('\0') : [];
   const prefix = headTree ? git(directory, 'rev-parse', '--show-prefix').replace(/\r?\n$/, '') : '';
   const files = new Map(inventory.files.map((file) => [file.path, file]));
+  const filesByLowerPath = new Map<string, (typeof inventory.files)[number] | null>();
+  for (const file of inventory.files) {
+    const lower = file.path.toLowerCase();
+    filesByLowerPath.set(lower, filesByLowerPath.has(lower) ? null : file);
+  }
+  const findFile = (path: string) => files.get(path) ?? filesByLowerPath.get(path.toLowerCase()) ?? undefined;
   const symbolsByFile = groupBy(inventory.symbols, (symbol) => symbol.location.file);
   const changed = new Set<CodeSymbol>();
   const notes: DiffNote[] = [];
 
-  function readTargetSource(path: string): string {
+  function readTargetSource(path: string, canonicalPath: string): string {
     if (headTree) {
       return git(directory, 'show', `${headTree}:${prefix}${path}`);
     }
-    const source = ts.sys.readFile(resolve(directory, path));
+    const source = ts.sys.readFile(resolve(directory, path)) ?? ts.sys.readFile(resolve(directory, canonicalPath));
     if (source === undefined) throw new Error(`Cannot read changed file: ${path}`);
     return source;
   }
@@ -224,7 +230,7 @@ export function changeImpact(directory: string, base: string, inventory: Invento
         notes.push({ kind: 'renamed-file', from: oldPath, file: newPath });
       }
       if (!sourceExtension.test(newPath)) continue;
-      const file = files.get(newPath);
+      const file = findFile(newPath);
       if (file?.status !== 'analyzed') {
         notes.push({ kind: 'outside-scan', file: newPath, reason: file?.reason ?? 'not inventoried' });
         continue;
@@ -240,8 +246,8 @@ export function changeImpact(directory: string, base: string, inventory: Invento
         oldPath,
         newPath,
       );
-      const source = readTargetSource(newPath);
-      mapHunks(patch, newPath, source, symbolsByFile.get(newPath) ?? [], changed, notes);
+      const source = readTargetSource(newPath, file.path);
+      mapHunks(patch, file.path, source, symbolsByFile.get(file.path) ?? [], changed, notes);
       continue;
     }
     const path = fields[i++];
@@ -251,14 +257,14 @@ export function changeImpact(directory: string, base: string, inventory: Invento
       notes.push({ kind: 'deleted-file', file: path });
       continue;
     }
-    const file = files.get(path);
+    const file = findFile(path);
     if (file?.status !== 'analyzed') {
       notes.push({ kind: 'outside-scan', file: path, reason: file?.reason ?? 'not inventoried' });
       continue;
     }
     const patch = git(directory, ...diff, '--unified=0', '--inter-hunk-context=0', ...rangeArgs, '--', path);
-    const source = readTargetSource(path);
-    mapHunks(patch, path, source, symbolsByFile.get(path) ?? [], changed, notes);
+    const source = readTargetSource(path, file.path);
+    mapHunks(patch, file.path, source, symbolsByFile.get(file.path) ?? [], changed, notes);
   }
   const byTarget = groupBy(inventory.references, (ref) => ref.targetId);
   return {
