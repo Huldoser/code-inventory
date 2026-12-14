@@ -2,11 +2,6 @@ name: Publish to npm
 
 on:
   workflow_dispatch:
-    inputs:
-      bootstrap:
-        description: Use the npm environment token for the first 0.1.0 publish
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -40,17 +35,12 @@ jobs:
       - run: npm run check
       - id: pack
         shell: bash
-        env:
-          BOOTSTRAP: ${{ inputs.bootstrap }}
         run: |
           jq -e '.name == "code-inventory" and .private != true' package.json >/dev/null
-          if [[ "$BOOTSTRAP" == true ]]; then
-            jq -e '.version == "0.1.0"' package.json >/dev/null
-          fi
           package_dir="$RUNNER_TEMP/npm-release"
           mkdir "$package_dir"
           packed=$(npm pack --ignore-scripts --pack-destination "$package_dir" --json)
-          filename=$(jq -er '.[0].filename' <<< "$packed")
+          filename=$(jq -er '(if type == "array" then .[0] else to_entries[0].value end).filename' <<< "$packed")
           mv -- "$package_dir/$filename" "$package_dir/package.tgz"
           digest=$(sha256sum "$package_dir/package.tgz")
           printf 'sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
@@ -60,6 +50,7 @@ jobs:
           name: npm-package-${{ github.run_attempt }}
           path: ${{ runner.temp }}/npm-release/package.tgz
           if-no-files-found: error
+          retention-days: 7
 
   publish:
     name: Publish the tested tarball
@@ -85,18 +76,6 @@ jobs:
         env:
           EXPECTED_SHA256: ${{ needs.pack.outputs.sha256 }}
         run: printf '%s  package.tgz\n' "$EXPECTED_SHA256" | sha256sum --check --strict
-      - name: Stage first release for npm approval
-        if: inputs.bootstrap
-        working-directory: ${{ runner.temp }}/npm-release
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error::Add NPM_TOKEN to the protected npm environment before the bootstrap publish."
-            exit 1
-          fi
-          npm stage publish ./package.tgz --access public --ignore-scripts --provenance
       - name: Publish with npm Trusted Publishing
-        if: ${{ !inputs.bootstrap }}
         working-directory: ${{ runner.temp }}/npm-release
-        run: npm publish ./package.tgz --access public --ignore-scripts
+        run: npm publish ./package.tgz --access public --ignore-scripts --provenance

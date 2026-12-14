@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, posix, resolve } from 'node:path';
 import picomatch from 'picomatch/posix.js';
-import { compare, discover, hashFile, portablePath, scopeOf } from './discovery.ts';
+import { compare, discover, hashFile, normalizePath, portablePath, scopeOf } from './discovery.ts';
 import { globMatcher } from './globs.ts';
 import type { Scope } from './model.ts';
 import { parsePnpmWorkspacePackages } from './pnpm-workspace.ts';
@@ -98,7 +98,9 @@ function discoverWorkspaceConfigs(root: string): string[] {
     if (manifest === 'package.json') continue;
     const member = posix.dirname(manifest);
     if (!selected(member)) continue;
-    const config = ['tsconfig.json', 'jsconfig.json'].map((name) => resolve(root, member, name)).find(existsSync);
+    const config = ['tsconfig.json', 'jsconfig.json']
+      .map((name) => normalizePath(resolve(root, member, name)))
+      .find(existsSync);
     if (config) configs.push(config);
   }
   return configs;
@@ -108,28 +110,30 @@ function discoverWorkspaceConfigs(root: string): string[] {
 export function loadProjects(root: string, requested: readonly string[] = []) {
   const rootConfig = requested.length
     ? undefined
-    : ['tsconfig.json', 'jsconfig.json'].map((path) => resolve(root, path)).find(existsSync);
+    : ['tsconfig.json', 'jsconfig.json'].map((path) => normalizePath(resolve(root, path))).find(existsSync);
   const entrySet = new Set<string>(
-    requested.length ? requested.map((path) => resolve(root, path)) : rootConfig ? [rootConfig] : [],
+    requested.length ? requested.map((path) => normalizePath(resolve(root, path))) : rootConfig ? [rootConfig] : [],
   );
   const projects = new Map<string, Project>();
   const inputs = new Map<string, string>();
   const diagnostics: ts.Diagnostic[] = [];
 
-  function load(path: string): void {
+  function load(rawPath: string): void {
+    const path = normalizePath(rawPath);
     if (projects.has(path)) return;
     const parsed = ts.getParsedCommandLineOfConfigFile(path, undefined, {
       ...ts.sys,
       readFile(file) {
         const content = ts.sys.readFile(file);
-        if (content !== undefined && !inputs.has(file)) inputs.set(file, hashFile(file));
+        const normalized = normalizePath(file);
+        if (content !== undefined && !inputs.has(normalized)) inputs.set(normalized, hashFile(file));
         return content;
       },
       onUnRecoverableConfigFileDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
     });
     const project: Project = {
       path,
-      files: new Set(parsed?.fileNames ?? []),
+      files: new Set((parsed?.fileNames ?? []).map(normalizePath)),
       options: parsed?.options ?? {},
       references: parsed?.projectReferences ?? [],
     };

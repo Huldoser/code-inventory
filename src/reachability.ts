@@ -45,7 +45,7 @@ export function reachability(
     includeReads?: boolean;
   } = {},
 ): Reachability {
-  const selected = new Set(files.map((file) => posix.normalize(file)));
+  const selected = new Set(files.map((file) => posix.normalize(file.replaceAll('\\', '/'))));
   const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
   for (const glob of options.entryGlobs ?? []) {
     const matches = [...analyzed].filter(globMatcher([glob]));

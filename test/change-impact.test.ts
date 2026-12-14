@@ -503,3 +503,63 @@ it('tracks pure and edited file renames in diff notes without falsely flagging u
   expect(mdRes.status).toBe(0);
   expect(mdRes.stdout).toContain('- Renamed file: pure.ts → pure-renamed.ts');
 });
+
+it('resolves case-drifted paths from git diff against inventoried files without falling into outside-scan', () => {
+  const { directory, git } = repository();
+  const commit = (message: string) =>
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', message);
+  writeFileSync(
+    join(directory, 'rename-src.ts'),
+    [
+      'export function alpha() { return "a1"; }',
+      'export function beta() { return "b1"; }',
+      'export function gamma() { return "c1"; }',
+      'export function delta() { return "d1"; }',
+      'export function epsilon() { return "e1"; }',
+      '',
+    ].join('\n'),
+  );
+  git('add', '--', 'package');
+  commit('initial');
+
+  const definitions = join(directory, 'definitions.ts');
+  writeFileSync(definitions, readFileSync(definitions, 'utf8').replace('value.trim()', 'value.trimEnd()'));
+  git('mv', 'package/rename-src.ts', 'package/rename-dst.ts');
+  writeFileSync(
+    join(directory, 'rename-dst.ts'),
+    readFileSync(join(directory, 'rename-dst.ts'), 'utf8').replace('"b1"', '"b2"'),
+  );
+  git('add', '--', 'package');
+
+  const scanned = scan(directory);
+  const reCase = (filePath: string) =>
+    filePath === 'definitions.ts' ? 'Definitions.ts' : filePath === 'rename-dst.ts' ? 'Rename-Dst.ts' : filePath;
+  const driftedInventory = {
+    ...scanned,
+    files: scanned.files.map((file) => ({ ...file, path: reCase(file.path) })),
+    symbols: scanned.symbols.map((symbol) => ({
+      ...symbol,
+      location: { ...symbol.location, file: reCase(symbol.location.file) },
+    })),
+    references: scanned.references.map((ref) => ({
+      ...ref,
+      location: { ...ref.location, file: reCase(ref.location.file) },
+    })),
+  };
+
+  const report = changeImpact(directory, 'HEAD', driftedInventory);
+  expect(report.notes.some((note) => note.kind === 'outside-scan')).toBe(false);
+  expect(report.changes.map((change) => change.symbol.name).sort()).toEqual(['beta', 'normalize']);
+
+  const definitionsEntry = driftedInventory.files.find((file) => file.path === 'Definitions.ts')!;
+  const ambiguousInventory = {
+    ...driftedInventory,
+    files: [...driftedInventory.files, { ...definitionsEntry, path: 'DEFINITIONS.TS' }],
+  };
+  const ambiguousReport = changeImpact(directory, 'HEAD', ambiguousInventory);
+  expect(ambiguousReport.notes).toContainEqual({
+    kind: 'outside-scan',
+    file: 'definitions.ts',
+    reason: 'not inventoried',
+  });
+});

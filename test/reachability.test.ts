@@ -535,3 +535,21 @@ it.each([
   expect(result.status).toBe(1);
   expect(result.stderr).toContain(expected);
 });
+
+it('normalizes Windows backslash separators in entry file paths', () => {
+  const routeRoot = resolve(import.meta.dirname, 'fixtures/route');
+  const routeInventory = scan(routeRoot);
+  const expected = reachability(routeInventory, ['app/status/route.ts'], { entryExports: true });
+  expect(reachability(routeInventory, ['app\\status\\route.ts'], { entryExports: true })).toEqual(expected);
+  expect(reachability(routeInventory, ['.\\app\\status\\route.ts'], { entryExports: true })).toEqual(expected);
+
+  const cli = resolve(import.meta.dirname, '../dist/cli.js');
+  const cliRes = spawnSync(
+    process.execPath,
+    [cli, routeRoot, '--entry', 'app\\status\\route.ts', '--entry-exports', '--format', 'json'],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  expect(cliRes.status).toBe(0);
+  expect(cliRes.stderr).toBe('');
+  expect(JSON.parse(cliRes.stdout)).toEqual(expected);
+});
