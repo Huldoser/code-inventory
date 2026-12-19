@@ -51,6 +51,7 @@ describe('incremental scanner (createScanner)', () => {
     });
 
     const scanner = createScanner(root);
+    onTestFinished(() => scanner.close());
     const first = scanner.scan();
     expect(first).toEqual(scan(root));
 
@@ -109,6 +110,7 @@ describe('incremental scanner (createScanner)', () => {
     });
 
     const scanner = createScanner(root);
+    onTestFinished(() => scanner.close());
     const first = scanner.scan();
     expect(first).toEqual(scan(root));
 
@@ -138,6 +140,7 @@ describe('incremental scanner (createScanner)', () => {
     });
 
     const scanner = createScanner(root);
+    onTestFinished(() => scanner.close());
     expect(scanner.scan()).toEqual(scan(root));
 
     // Edit imported JSON file -> incremental scan must catch the new type diagnostic.
@@ -185,6 +188,7 @@ describe('incremental scanner (createScanner)', () => {
     });
 
     const scanner = createScanner(root);
+    onTestFinished(() => scanner.close());
     const first = scanner.scan();
     expect(first).toEqual(scan(root));
 
@@ -195,6 +199,32 @@ describe('incremental scanner (createScanner)', () => {
     );
     const second = scanner.scan();
     expect(second).toEqual(scan(root));
+  });
+
+  it('supports explicit close() and Symbol.dispose disposal and rejects scans after close()', () => {
+    const root = makeTempProject({
+      'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'NodeNext', strict: true } }),
+      'src/a.ts': 'export function alpha(): number { return 1; }\n',
+    });
+
+    const scanner = createScanner(root);
+    const first = scanner.scan();
+    expect(first.symbols.map((s) => s.name)).toEqual(['alpha']);
+
+    scanner.close();
+    // close() and reset() are idempotent / safe after close().
+    scanner.close();
+    scanner.reset();
+    expect(() => scanner.scan()).toThrow('Scanner has been closed.');
+
+    // Explicit Resource Management (`using`) disposes automatically on block exit.
+    let disposedScanner: ReturnType<typeof createScanner>;
+    {
+      using scoped = createScanner(root);
+      disposedScanner = scoped;
+      expect(scoped.scan().snapshotId).toBe(first.snapshotId);
+    }
+    expect(() => disposedScanner.scan()).toThrow('Scanner has been closed.');
   });
 });
 
@@ -279,6 +309,7 @@ describe('MCP watch mode (--watch / watch: true)', () => {
     cpSync(basic, dir, { recursive: true });
 
     const server = createMcpServer({ directory: dir });
+    onTestFinished(() => server.close());
     const listed = JSON.parse(
       server.handleMessage(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))!,
     ) as { result: { tools: { name: string; inputSchema: { properties: Record<string, unknown> } }[] } };
