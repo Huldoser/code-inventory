@@ -93,7 +93,7 @@ const WELL_KNOWN_BINARIES: Record<string, readonly string[]> = {
 };
 
 const JS_CONFIG_PATTERN =
-  /^(?:eslint|vitest|vite|prettier|postcss|tailwind|next|astro|svelte|react-router|jest|playwright|babel|rollup|tsup|webpack|tsdown)\.config\.[cm]?[jt]s$/;
+  /^(?:eslint|vitest|vite|vue|prettier|postcss|tailwind|next|astro|svelte|react-router|jest|playwright|babel|rollup|tsup|webpack|tsdown)\.config\.[cm]?[jt]s$/;
 
 const SCRIPT_WRAPPERS = new Set(['npx', 'pnpx', 'bunx', 'cross-env', 'env', 'exec']);
 

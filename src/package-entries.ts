@@ -2,7 +2,7 @@ import { JsxEmit } from 'typescript/sync';
 import type { Inventory } from './model.ts';
 import { loadProjects } from './projects.ts';
 import type { Project } from './projects.ts';
-import { discover, normalizePath, portablePath } from './discovery.ts';
+import { discover, normalizePath, portablePath, sfcExtension } from './discovery.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, posix } from 'node:path';
 import picomatch from 'picomatch/posix.js';
@@ -15,8 +15,12 @@ const BUNDLED_FORMAT_SUBDIR = /^(?:esm|cjs|es|mjs)\/(.+)$/;
 const ROOT_COMPILED_TARGET = /^(.+)\.(?:js|mjs|cjs)$/;
 const RUNTIME_CODE_EXTENSION = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
 
-function isNonCodeAsset(target: string): boolean {
+function isNonCodeAsset(target: string, resolvedPath: string, analyzed: ReadonlySet<string>): boolean {
   if (/\.d\.[cm]?ts$/i.test(target)) return true;
+  if (sfcExtension.test(target)) {
+    if (target.includes('*')) return false;
+    return !analyzed.has(resolvedPath);
+  }
   const ext = posix.extname(target);
   return ext.length > 0 && !RUNTIME_CODE_EXTENSION.test(target);
 }
@@ -328,8 +332,9 @@ function collectReferencedImports(
       throw new Error('Package entry requires an explicit local source path. Use --entry to select it.');
     }
     const substituted = captured === null ? target : target.replaceAll('*', () => captured);
-    if (isNonCodeAsset(substituted)) return;
-    remember(posix.join(member, substituted), 'imports[' + key + ']');
+    const joined = posix.join(member, substituted);
+    if (isNonCodeAsset(substituted, joined, analyzed)) return;
+    remember(joined, 'imports[' + key + ']');
   }
 
   function collectTarget(target: unknown, key: string, captured: string | null): void {
@@ -422,6 +427,7 @@ function manifestEntries(
 ): EntryOrigin[] {
   const manifestPath = posix.join(member, 'package.json');
   const manifest = JSON.parse(readFileSync(resolve(directory, manifestPath), 'utf8'));
+  const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
   const files = new Map<string, Set<string>>();
   function remember(path: string, field: string) {
     const fields = files.get(path) ?? new Set<string>();
@@ -446,8 +452,8 @@ function manifestEntries(
       if (resilient) return;
       throw new Error('Package entry requires an explicit local source path. Use --entry to select it.');
     }
-    if (isNonCodeAsset(target)) return;
     const path = posix.join(member, target);
+    if (isNonCodeAsset(target, path, analyzed)) return;
     if (path.includes('*')) patterns.push({ key, target: path });
     else remember(path, field);
   }
@@ -471,7 +477,6 @@ function manifestEntries(
   }
   if (typeof manifest.bin === 'string') add(manifest.bin, 'bin');
   else if (manifest.bin) Object.entries(manifest.bin).forEach(([name, target]) => add(target, 'bin.' + name));
-  const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
   if (manifest.imports && typeof manifest.imports === 'object' && !Array.isArray(manifest.imports)) {
     collectReferencedImports(directory, inventory, member, manifest.imports, analyzed, remember, resilient);
   }

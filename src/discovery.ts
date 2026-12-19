@@ -4,7 +4,8 @@ import { relative, resolve, sep } from 'node:path';
 import type { Scope } from './model.ts';
 
 const excludedDirectories = new Set(['node_modules', '.git', 'dist', 'build', 'coverage', '.next', '.nuxt', '.output']);
-export const sourceExtension = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+export const sfcExtension = /\.(?:vue|svelte|astro)$/;
+export const sourceExtension = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte|astro)$/;
 
 /** Normalize filesystem paths to forward slashes so Node and TypeScript paths match on every OS. */
 export function normalizePath(path: string): string {

@@ -84,9 +84,9 @@
       "type": "array",
       "items": {
         "type": "string",
-        "enum": ["vite", "vitest", "react-router", "sveltekit", "astro", "next-pages", "next-app"]
+        "enum": ["vite", "vitest", "vue", "react-router", "sveltekit", "astro", "next-pages", "next-app"]
       },
-      "description": "Named framework entry presets (vite, vitest, react-router, sveltekit, astro, next-pages, next-app)."
+      "description": "Named framework entry presets (vite, vitest, vue, react-router, sveltekit, astro, next-pages, next-app)."
     },
     "skipTypecheck": {
       "type": "boolean",

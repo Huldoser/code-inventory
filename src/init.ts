@@ -286,13 +286,38 @@ export function scaffoldConfig(rootDirectory: string): ScaffoldConfigResult {
     }
   }
 
-  // Vite (skip when a meta-framework already owns the app)
+  // Vue
+  const hasVueRootDep = hasDependency(rootDeps, 'vue');
+  const hasVueAnyDep = hasVueRootDep || hasDependency(allDeps, 'vue');
+  if (hasVueAnyDep) {
+    const vueApp = isFile(root, 'src/App.vue') ? 'src/App.vue' : null;
+    const vueConfig = findMatchingFile(root, '', /^vue\.config\.[cm]?[jt]s$/);
+    let vueEvidence = vueApp ?? vueConfig;
+    if (!vueEvidence && hasVueRootDep) {
+      const vueFiles = discover(root, (name) => name.endsWith('.vue'))
+        .map((file) => portablePath(root, file))
+        .filter((file) => !/(^|\/)(?:test|tests|__tests__|__mocks__|fixtures)(\/|$)/.test(file));
+      const hasVueEntryCompanion =
+        Boolean(findMatchingFile(root, 'src', /^main\.[jt]sx?$/)) ||
+        isFile(root, 'index.html') ||
+        Boolean(findMatchingFile(root, '', /^vite\.config\.[cm]?[jt]s$/));
+      if (vueFiles.length > 0 && hasVueEntryCompanion) {
+        vueEvidence = vueFiles[0]!;
+      }
+    }
+    if (vueEvidence) {
+      presetReasons.set('vue', `Detected Vue (vue + ${vueEvidence}); added preset "vue".`);
+    }
+  }
+
+  // Vite (skip when a meta-framework or Vue already owns the app)
   const hasAppMetaFramework =
     presetReasons.has('astro') ||
     presetReasons.has('next-app') ||
     presetReasons.has('next-pages') ||
     presetReasons.has('react-router') ||
-    presetReasons.has('sveltekit');
+    presetReasons.has('sveltekit') ||
+    presetReasons.has('vue');
   if (!hasAppMetaFramework) {
     const hasViteRootDep = hasDependency(rootDeps, 'vite');
     const hasViteAnyDep = hasViteRootDep || hasDependency(allDeps, 'vite');

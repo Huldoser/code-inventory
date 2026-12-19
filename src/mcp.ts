@@ -132,7 +132,8 @@ const ENTRY_PROPERTIES: Record<string, JsonSchema> = {
   presets: {
     type: 'array',
     items: { type: 'string', enum: FRAMEWORK_PRESETS },
-    description: 'Named framework entry presets (vite, vitest, react-router, sveltekit, astro, next-pages, next-app).',
+    description:
+      'Named framework entry presets (vite, vitest, vue, react-router, sveltekit, astro, next-pages, next-app).',
   },
 };
 

@@ -7,6 +7,7 @@ import { nextAppEntries } from './next-routes.ts';
 export const FRAMEWORK_PRESETS = [
   'vite',
   'vitest',
+  'vue',
   'react-router',
   'sveltekit',
   'astro',
@@ -74,6 +75,10 @@ const SVELTEKIT_CONVENTIONS: readonly ConventionRule[] = [
     pattern: /^src\/routes\/(?:[^/]+\/)*\+server\.[jt]s$/,
     exports: new Set([...HTTP_METHODS, 'fallback']),
   },
+  {
+    pattern: /^src\/routes\/(?:[^/]+\/)*\+(?:(?:page|layout)(?:@[^/]*)?|error)\.svelte$/,
+    excludeTestFiles: true,
+  },
 ];
 
 const ASTRO_CONVENTIONS: readonly ConventionRule[] = [
@@ -84,6 +89,11 @@ const ASTRO_CONVENTIONS: readonly ConventionRule[] = [
   {
     pattern: /^src\/pages\/(?:[^/]+\/)*[^/]+\.[jt]s$/,
     exports: new Set([...HTTP_METHODS, 'ALL', 'getStaticPaths']),
+    excludeTestFiles: true,
+  },
+  {
+    pattern: /^src\/pages\/(?:[^/]+\/)*[^/]+\.astro$/,
+    exports: new Set(['getStaticPaths']),
     excludeTestFiles: true,
   },
 ];
@@ -106,7 +116,7 @@ const NEXT_PAGES_CONVENTIONS: readonly ConventionRule[] = [
 ];
 
 function isTestPath(path: string): boolean {
-  return /(^|\/)(?:test|tests|__tests__|__mocks__|fixtures)(\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path);
+  return /(^|\/)(?:test|tests|__tests__|__mocks__|fixtures)(\/|$)|\.(?:test|spec)\.[^.]+$/.test(path);
 }
 
 /** Validate a framework preset name, throwing a clear error if unknown. */
@@ -193,23 +203,25 @@ function extractHtmlScriptEntries(directory: string, analyzedSet: Set<string>): 
   return found;
 }
 
-function selectByConventions(
+function collectByConventions(
   inventory: Inventory,
   analyzedFiles: readonly string[],
   conventions: readonly ConventionRule[],
-  label: string,
+  prefix = '',
 ): { files: string[]; symbols: string[] } {
   const matched = new Map<string, ReadonlySet<string> | undefined>();
   for (const file of analyzedFiles) {
+    if (prefix && !file.startsWith(prefix)) continue;
+    const candidate = prefix ? file.slice(prefix.length) : file;
     for (const rule of conventions) {
       if (rule.excludeTestFiles && isTestPath(file)) continue;
-      if (rule.pattern.test(file)) {
+      if (rule.pattern.test(candidate)) {
         matched.set(file, rule.exports);
         break;
       }
     }
   }
-  if (!matched.size) throw new Error(`No analyzed ${label} entry files found.`);
+  if (!matched.size) return { files: [], symbols: [] };
   const symbolsById = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
   const symbols = new Set<string>();
   for (const entry of inventory.exports) {
@@ -219,6 +231,54 @@ function selectByConventions(
     if (symbol && CALLABLE_KINDS.has(symbol.kind)) symbols.add(symbol.id);
   }
   return { files: [...matched.keys()].sort(compare), symbols: [...symbols].sort(compare) };
+}
+
+function selectByConventions(
+  inventory: Inventory,
+  analyzedFiles: readonly string[],
+  conventions: readonly ConventionRule[],
+  label: string,
+): { files: string[]; symbols: string[] } {
+  const result = collectByConventions(inventory, analyzedFiles, conventions);
+  if (!result.files.length) throw new Error(`No analyzed ${label} entry files found.`);
+  return result;
+}
+
+function selectAstroEntries(
+  inventory: Inventory,
+  analyzedFiles: readonly string[],
+): { files: string[]; symbols: string[] } {
+  const rootMatch = collectByConventions(inventory, analyzedFiles, ASTRO_CONVENTIONS);
+  if (rootMatch.files.length) return rootMatch;
+
+  // Fallback for monorepo Astro packages (e.g. docs/astro.config.mjs or docs/src/pages/**/*.astro),
+  // ignoring test and fixture directories.
+  const packagePrefixes = new Set<string>();
+  for (const file of analyzedFiles) {
+    if (isTestPath(file)) continue;
+    const configMatch = /^(.+\/)astro\.config\.[cm]?[jt]s$/.exec(file);
+    if (configMatch) {
+      packagePrefixes.add(configMatch[1]!);
+      continue;
+    }
+    const pageMatch = /^(.+\/)src\/pages\/(?:[^/]+\/)*[^/]+\.astro$/.exec(file);
+    if (pageMatch) {
+      packagePrefixes.add(pageMatch[1]!);
+    }
+  }
+
+  const files = new Set<string>();
+  const symbols = new Set<string>();
+  for (const prefix of [...packagePrefixes].sort(compare)) {
+    const sub = collectByConventions(inventory, analyzedFiles, ASTRO_CONVENTIONS, prefix);
+    for (const file of sub.files) {
+      if (!isTestPath(file)) files.add(file);
+    }
+    for (const symbol of sub.symbols) symbols.add(symbol);
+  }
+
+  if (!files.size) throw new Error('No analyzed Astro entry files found.');
+  return { files: [...files].sort(compare), symbols: [...symbols].sort(compare) };
 }
 
 function selectSinglePreset(
@@ -238,7 +298,21 @@ function selectSinglePreset(
     case 'sveltekit':
       return selectByConventions(inventory, analyzedFiles, SVELTEKIT_CONVENTIONS, 'SvelteKit');
     case 'astro':
-      return selectByConventions(inventory, analyzedFiles, ASTRO_CONVENTIONS, 'Astro');
+      return selectAstroEntries(inventory, analyzedFiles);
+    case 'vue': {
+      const files = new Set<string>();
+      for (const file of analyzedFiles) {
+        if (/^(?:vue|vite)\.config\.[cm]?[jt]s$/.test(file)) files.add(file);
+        if (file === 'src/App.vue') files.add(file);
+      }
+      const htmlEntries = extractHtmlScriptEntries(directory, analyzedSet);
+      for (const entry of htmlEntries) files.add(entry);
+      for (const file of analyzedFiles) {
+        if (/^src\/main\.[jt]sx?$/.test(file)) files.add(file);
+      }
+      if (!files.size) throw new Error('No analyzed Vue entry files found.');
+      return { files: [...files].sort(compare), symbols: [] };
+    }
     case 'vitest': {
       const files = analyzedFiles.filter(
         (file) => /^vitest\.(?:config|workspace)\.[cm]?[jt]s$/.test(file) || isTestPath(file),

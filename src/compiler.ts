@@ -90,14 +90,18 @@ import {
   isVariableDeclarationList,
   isVariableStatement,
 } from 'typescript/ast/is';
+import { createFileSystemLayer } from 'typescript/fs';
 import { isBuiltin } from 'node:module';
 import manifest from '../package.json' with { type: 'json' };
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
-import { loadProjects, projectOwners, fileRules } from './projects.ts';
+import { assignSfcOwners, loadProjects, projectOwners, fileRules } from './projects.ts';
 import type { Project, ScanOptions } from './projects.ts';
 import { compare, discover, hash, hashFile, normalizePath, portablePath } from './discovery.ts';
 import type { CodeSymbol, Diagnostic, Inventory, Location, ReferenceKind, SymbolKind } from './model.ts';
+import { extractSfc, isSfcFile, SFC_VIRTUAL_TOKEN, stripVirtualSfcSuffixes, type ExtractedSfc } from './sfc.ts';
+
+const SYNTHETIC_SFC_IMPORT_DIAGNOSTICS = new Set([1192, 2306, 2613]);
 
 const limitations = [
   'References describe source occurrences, not execution counts or reachability.',
@@ -170,10 +174,12 @@ interface IncrementalState {
   api: API | null;
   snapshot: Snapshot | null;
   programIds: Map<string, SyntheticProjectId>;
-  resolvers: Map<string, ModuleResolver>;
+  resolvers: ModuleResolver[];
   resolvedJavaScriptProjects: Set<string>;
   projectConfigHashes: Map<string, string>;
   lastFileHashes: Map<string, string>;
+  lastSfcVirtualPaths: Map<string, string>;
+  lastSfcVirtualHashes: Map<string, string>;
   lastAuxSignature: string | null;
   lastInputSignature: string | null;
   lastInventory: Inventory | null;
@@ -185,10 +191,12 @@ function createIncrementalState(): IncrementalState {
     api: null,
     snapshot: null,
     programIds: new Map(),
-    resolvers: new Map(),
+    resolvers: [],
     resolvedJavaScriptProjects: new Set(),
     projectConfigHashes: new Map(),
     lastFileHashes: new Map(),
+    lastSfcVirtualPaths: new Map(),
+    lastSfcVirtualHashes: new Map(),
     lastAuxSignature: null,
     lastInputSignature: null,
     lastInventory: null,
@@ -205,18 +213,20 @@ function disposeIncrementalResources(state: IncrementalState): void {
     }
     state.snapshot = null;
   }
-  for (const resolver of state.resolvers.values()) {
+  for (const resolver of state.resolvers) {
     try {
       resolver.dispose();
     } catch {
       // Ignore already-disposed resolver errors.
     }
   }
-  state.resolvers.clear();
+  state.resolvers = [];
   state.programIds.clear();
   state.resolvedJavaScriptProjects.clear();
   state.projectConfigHashes.clear();
   state.lastFileHashes.clear();
+  state.lastSfcVirtualPaths.clear();
+  state.lastSfcVirtualHashes.clear();
   state.lastAuxSignature = null;
   state.lastInputSignature = null;
   state.lastInventory = null;
@@ -302,6 +312,76 @@ export function createScanner(rootDirectory: string, settings: ScanOptions = {})
 export function scan(rootDirectory: string, settings: ScanOptions = {}): Inventory {
   using api = new API();
   return runScan(rootDirectory, settings, api);
+}
+
+function resolveSfcModuleName(
+  moduleName: string,
+  containingDirectory: string,
+  options: CompilerOptions,
+  project: Project,
+  root: string,
+  sfcByRealPath: ReadonlyMap<string, ExtractedSfc>,
+): { resolvedFileName: string } | undefined {
+  if (!isSfcFile(moduleName)) return undefined;
+  if (/^\.{1,2}\//.test(moduleName)) {
+    const candidate = normalizePath(resolve(containingDirectory, moduleName));
+    const found = sfcByRealPath.get(candidate);
+    if (found) return { resolvedFileName: found.virtualPath };
+    return undefined;
+  }
+  if (moduleName.startsWith('/')) {
+    const candidate = normalizePath(moduleName);
+    const found = sfcByRealPath.get(candidate);
+    if (found) return { resolvedFileName: found.virtualPath };
+    return undefined;
+  }
+
+  const paths = options.paths;
+  const { baseUrl, pathsBasePath } = options as CompilerOptions & { baseUrl?: string; pathsBasePath?: string };
+  const pathsBase = baseUrl ?? pathsBasePath ?? (project.path ? dirname(project.path) : root);
+
+  if (paths) {
+    const exact = paths[moduleName];
+    if (exact) {
+      for (const target of exact) {
+        const candidate = normalizePath(resolve(pathsBase, target));
+        const found = sfcByRealPath.get(candidate);
+        if (found) return { resolvedFileName: found.virtualPath };
+      }
+    }
+    const wildcardKeys = Object.keys(paths)
+      .filter((key) => {
+        const first = key.indexOf('*');
+        return first !== -1 && key.indexOf('*', first + 1) === -1;
+      })
+      .sort((a, b) => b.indexOf('*') - a.indexOf('*') || compare(a, b));
+    for (const key of wildcardKeys) {
+      const star = key.indexOf('*');
+      const prefix = key.slice(0, star);
+      const suffix = key.slice(star + 1);
+      if (
+        moduleName.length >= prefix.length + suffix.length &&
+        moduleName.startsWith(prefix) &&
+        moduleName.endsWith(suffix)
+      ) {
+        const matched = moduleName.slice(prefix.length, moduleName.length - suffix.length);
+        for (const target of paths[key] ?? []) {
+          const substituted = target.replace('*', matched);
+          const candidate = normalizePath(resolve(pathsBase, substituted));
+          const found = sfcByRealPath.get(candidate);
+          if (found) return { resolvedFileName: found.virtualPath };
+        }
+      }
+    }
+  }
+
+  if (baseUrl) {
+    const candidate = normalizePath(resolve(baseUrl, moduleName));
+    const found = sfcByRealPath.get(candidate);
+    if (found) return { resolvedFileName: found.virtualPath };
+  }
+
+  return undefined;
 }
 
 interface PreparedProject {
@@ -412,16 +492,45 @@ function runScan(
 
   const skipTypecheck = Boolean(settings.skipTypecheck);
   const configInputsHash = state ? hash(JSON.stringify(projects.inputs)) : '';
+  const sfcByRealPath = new Map<string, ExtractedSfc>();
+  const sfcRealByVirtualPath = new Map<string, string>();
+  const toRealPath = (fileName: string): string => {
+    const normalized = normalizePath(fileName);
+    return sfcRealByVirtualPath.get(normalized) ?? normalized;
+  };
+  const toPortableRealPath = (fileName: string): string => portablePath(root, toRealPath(fileName));
+
   for (const diagnostic of projects.diagnostics) addCompilerDiagnostic(diagnostic);
 
   // Identify analyzed JS files that have a sibling .d.ts/.d.mts/.d.cts declaration file.
   const jsWithAdjacentDeclaration = new Set<string>();
+  const eligibleSfcFiles: string[] = [];
   for (const file of eligible) {
+    if (isSfcFile(file)) {
+      eligibleSfcFiles.push(file);
+      continue;
+    }
     const ext = extname(file).toLowerCase();
     const declExt = javascriptDeclarations.get(ext);
     if (!declExt) continue;
     const declPath = file.slice(0, -ext.length) + declExt;
     if (existsSync(declPath)) jsWithAdjacentDeclaration.add(file);
+  }
+
+  // Extract script blocks from eligible SFC files only when SFC files are present (zero overhead otherwise).
+  const sfcByProject = eligibleSfcFiles.length
+    ? assignSfcOwners(projects.ordered, eligibleSfcFiles, owners)
+    : new Map<Project, string[]>();
+  const currentSfcVirtualPaths = new Map<string, string>();
+  const currentSfcVirtualHashes = new Map<string, string>();
+  if (eligibleSfcFiles.length > 0) {
+    for (const file of eligibleSfcFiles) {
+      const extracted = extractSfc(file, readFileSync(file, 'utf8'));
+      sfcByRealPath.set(file, extracted);
+      sfcRealByVirtualPath.set(extracted.virtualPath, file);
+      currentSfcVirtualPaths.set(file, extracted.virtualPath);
+      if (state) currentSfcVirtualHashes.set(extracted.virtualPath, hash(extracted.virtualText));
+    }
   }
 
   const prepared: PreparedProject[] = [];
@@ -430,9 +539,11 @@ function runScan(
   let anyConfigChanged = false;
 
   for (const project of projects.ordered) {
-    const rootNames = [...(project.path ? project.files : eligible)].filter(
-      (path) => eligible.has(path) || /\.d\.[cm]?ts$/.test(path),
-    );
+    const baseFiles = project.path
+      ? [...project.files].filter((path) => eligible.has(path) || /\.d\.[cm]?ts$/.test(path))
+      : [...eligible].filter((path) => !isSfcFile(path));
+    const ownedSfcs = sfcByProject.get(project) ?? [];
+    const rootNames = [...baseFiles, ...ownedSfcs.map((sfcFile) => sfcByRealPath.get(sfcFile)!.virtualPath)];
     if (!rootNames.length) continue;
     const projectKey = project.path ?? '<default>';
     activeProjectKeys.add(projectKey);
@@ -456,18 +567,40 @@ function runScan(
       value: Boolean(state && jsWithAdjacentDeclaration.size > 0 && state.resolvedJavaScriptProjects.has(projectKey)),
     };
     let resolver: ModuleResolver | undefined;
-    if (jsWithAdjacentDeclaration.size > 0) {
+    if (jsWithAdjacentDeclaration.size > 0 || sfcByRealPath.size > 0) {
+      const baseResolver = api.createModuleResolver(options);
+      newResolvers.push(baseResolver);
       resolver = api.createModuleResolver(options, {
-        resolveModuleName(moduleName, containingDirectory) {
-          if (!/^\.{1,2}\//.test(moduleName)) return undefined;
-          const ext = extname(moduleName).toLowerCase();
-          if (!javascriptDeclarations.has(ext)) return undefined;
-          const candidate = normalizePath(resolve(containingDirectory, moduleName));
-          if (jsWithAdjacentDeclaration.has(candidate)) {
-            resolvedJsFlag.value = true;
-            return { resolvedFileName: candidate };
+        resolveModuleName(moduleName, containingDirectory, resolutionMode, cbOptions) {
+          if (sfcByRealPath.size > 0 && isSfcFile(moduleName)) {
+            const sfcMatch = resolveSfcModuleName(
+              moduleName,
+              containingDirectory,
+              options,
+              project,
+              root,
+              sfcByRealPath,
+            );
+            if (sfcMatch) return sfcMatch;
           }
-          return undefined;
+          if (jsWithAdjacentDeclaration.size > 0 && /^\.{1,2}\//.test(moduleName)) {
+            const ext = extname(moduleName).toLowerCase();
+            if (javascriptDeclarations.has(ext)) {
+              const candidate = normalizePath(resolve(containingDirectory, moduleName));
+              if (jsWithAdjacentDeclaration.has(candidate)) {
+                resolvedJsFlag.value = true;
+                return { resolvedFileName: candidate };
+              }
+            }
+          }
+          const fallback = baseResolver.resolveModuleName(moduleName, containingDirectory, resolutionMode, cbOptions);
+          const resolved = fallback.resolvedModule;
+          if (!resolved) return undefined;
+          return {
+            resolvedFileName: resolved.resolvedFileName,
+            ...(resolved.originalPath ? { originalPath: resolved.originalPath } : {}),
+            ...(resolved.packageId ? { packageId: resolved.packageId } : {}),
+          };
         },
       });
       newResolvers.push(resolver);
@@ -527,18 +660,21 @@ function runScan(
         }
 
         let fileNotifications: FileNotifications | undefined;
-        if (force || anyConfigChanged || state.lastAuxSignature !== auxSig) {
+        const fullInvalidation = force || anyConfigChanged || state.lastAuxSignature !== auxSig;
+        if (fullInvalidation) {
           fileNotifications = { invalidateAll: true };
         } else {
           const created: string[] = [];
           const changed: string[] = [];
           const deleted: string[] = [];
           for (const [file, fileHash] of currentFileHashes) {
+            if (isSfcFile(file)) continue;
             const prev = state.lastFileHashes.get(file);
             if (prev === undefined) created.push(file);
             else if (prev !== fileHash) changed.push(file);
           }
           for (const file of state.lastFileHashes.keys()) {
+            if (isSfcFile(file)) continue;
             if (!currentFileHashes.has(file)) deleted.push(file);
           }
           if (created.length || changed.length || deleted.length) {
@@ -550,9 +686,30 @@ function runScan(
           }
         }
 
+        let sfcFileSystem: ReturnType<typeof createFileSystemLayer> | undefined;
+        if (sfcByRealPath.size > 0 || state.lastSfcVirtualPaths.size > 0) {
+          const updatedEntries: [string, string][] = [];
+          const removedPaths: string[] = [];
+          const activeVirtuals = new Set(currentSfcVirtualPaths.values());
+
+          for (const prevVirtual of state.lastSfcVirtualPaths.values()) {
+            if (!activeVirtuals.has(prevVirtual)) removedPaths.push(prevVirtual);
+          }
+          for (const extracted of sfcByRealPath.values()) {
+            const nextHash = currentSfcVirtualHashes.get(extracted.virtualPath);
+            if (fullInvalidation || state.lastSfcVirtualHashes.get(extracted.virtualPath) !== nextHash) {
+              updatedEntries.push([extracted.virtualPath, extracted.virtualText]);
+            }
+          }
+          if (updatedEntries.length > 0 || removedPaths.length > 0) {
+            sfcFileSystem = createFileSystemLayer(updatedEntries, removedPaths.length ? { removedPaths } : undefined);
+          }
+        }
+
         const prevSnapshot = state.snapshot;
         const nextSnapshot = prevSnapshot.update({
           ...(fileNotifications ? { fileNotifications } : {}),
+          ...(sfcFileSystem ? { fileSystem: sfcFileSystem } : {}),
           ...(reconfigurePrograms.length ? { reconfigurePrograms } : {}),
           ...(createPrograms.length ? { createPrograms } : {}),
           ...(removePrograms.length ? { removePrograms } : {}),
@@ -566,11 +723,8 @@ function runScan(
           const prog = newlyCreated[i];
           if (prog) state.programIds.set(createdKeys[i]!, prog.id);
         }
-        oldResolversToDispose = [...state.resolvers.values()];
-        state.resolvers.clear();
-        for (const item of prepared) {
-          if (item.resolver) state.resolvers.set(item.projectKey, item.resolver);
-        }
+        oldResolversToDispose = state.resolvers;
+        state.resolvers = newResolvers;
       } else {
         const createPrograms: CreateSnapshotProgramParams[] = prepared.map((item) => ({
           rootFiles: item.rootNames,
@@ -580,15 +734,24 @@ function runScan(
             ...(item.resolver ? { moduleResolver: item.resolver } : {}),
           },
         }));
-        snapshot = api.createSnapshot({ createPrograms });
+        const sfcFileSystem =
+          sfcByRealPath.size > 0
+            ? createFileSystemLayer(
+                [...sfcByRealPath.values()].map((extracted) => [extracted.virtualPath, extracted.virtualText] as const),
+              )
+            : undefined;
+        snapshot = api.createSnapshot({
+          ...(sfcFileSystem ? { fileSystem: sfcFileSystem } : {}),
+          createPrograms,
+        });
         const createdPrograms = snapshot.operation.createdPrograms ?? [];
         if (state) {
           state.snapshot = snapshot;
           for (let i = 0; i < prepared.length; i++) {
             const item = prepared[i]!;
             state.programIds.set(item.projectKey, createdPrograms[i]!.id);
-            if (item.resolver) state.resolvers.set(item.projectKey, item.resolver);
           }
+          state.resolvers = newResolvers;
         }
       }
 
@@ -612,6 +775,9 @@ function runScan(
           root,
           owners,
           eligible,
+          sfcByRealPath,
+          toRealPath,
+          toPortableRealPath,
           jsWithAdjacentDeclaration,
           analyzed,
           rules,
@@ -690,6 +856,8 @@ function runScan(
   inventory.snapshotId = hash(JSON.stringify(inventory));
   if (state) {
     state.lastFileHashes = currentFileHashes;
+    state.lastSfcVirtualPaths = currentSfcVirtualPaths;
+    state.lastSfcVirtualHashes = currentSfcVirtualHashes;
     state.lastAuxSignature = auxSig;
     state.lastInputSignature = inputSignature;
     state.lastInventory = inventory;
@@ -697,21 +865,27 @@ function runScan(
   return inventory;
 
   function addCompilerDiagnostic(diagnostic: TSDiagnostic): void {
+    const rawMessage = flattenDiagnosticMessage(diagnostic, '\n');
+    if (SYNTHETIC_SFC_IMPORT_DIAGNOSTICS.has(diagnostic.code) && rawMessage.includes(SFC_VIRTUAL_TOKEN)) {
+      return;
+    }
     let at: Location | null = null;
     if (diagnostic.fileName) {
+      const realFileName = toRealPath(diagnostic.fileName);
       const pos = diagnostic.startPosition
         ? { line: diagnostic.startPosition.line + 1, column: diagnostic.startPosition.character + 1 }
-        : lineAndColumnFromText(diagnostic.fileName, diagnostic.pos);
+        : lineAndColumnFromText(realFileName, diagnostic.pos);
       at = {
-        file: portablePath(root, diagnostic.fileName),
+        file: portablePath(root, realFileName),
         start: diagnostic.pos,
         end: diagnostic.end,
         line: pos.line,
         column: pos.column,
       };
     }
-    let message = flattenDiagnosticMessage(diagnostic, '\n').replaceAll(root, '.');
+    let message = rawMessage.replaceAll(root, '.');
     if (rawRoot !== root) message = message.replaceAll(rawRoot, '.');
+    message = stripVirtualSfcSuffixes(message);
     diagnostics.push({
       code: `TS${diagnostic.code}`,
       message,
@@ -725,6 +899,9 @@ interface AnalysisContext {
   root: string;
   owners: Map<string, Project>;
   eligible: Set<string>;
+  sfcByRealPath: ReadonlyMap<string, ExtractedSfc>;
+  toRealPath(fileName: string): string;
+  toPortableRealPath(fileName: string): string;
   jsWithAdjacentDeclaration: Set<string>;
   analyzed: Set<string>;
   rules: ReturnType<typeof fileRules>;
@@ -742,6 +919,9 @@ function analyze(
     root,
     owners,
     eligible,
+    sfcByRealPath,
+    toRealPath,
+    toPortableRealPath,
     jsWithAdjacentDeclaration,
     analyzed,
     rules,
@@ -757,8 +937,8 @@ function analyze(
   // Phase 1: Batch-fetch all eligible SourceFiles.
   const eligibleFileNames = program
     .getSourceFileNames()
-    .filter((fileName) => eligible.has(normalizePath(fileName)))
-    .sort((a, b) => compare(normalizePath(a), normalizePath(b)));
+    .filter((fileName) => eligible.has(toRealPath(fileName)))
+    .sort((a, b) => compare(toRealPath(a), toRealPath(b)));
 
   const fetchedFiles = runBatch(
     api,
@@ -770,7 +950,7 @@ function analyze(
   const byNode = new Map<Node, CodeSymbol>();
   const bySymbol = new Map<TSSymbol, CodeSymbol>();
   const owned = sources.filter((source) => {
-    const fileName = normalizePath(source.fileName);
+    const fileName = toRealPath(source.fileName);
     if (!owners.has(fileName)) owners.set(fileName, project);
     return owners.get(fileName) === project;
   });
@@ -840,7 +1020,7 @@ function analyze(
     const start = node.getStart(source);
     const { line, character } = source.getLineAndCharacterOfPosition(start);
     return {
-      file: portablePath(root, source.fileName),
+      file: toPortableRealPath(source.fileName),
       start,
       end: node.getEnd(),
       line: line + 1,
@@ -918,7 +1098,7 @@ function analyze(
         scope: rules.scope(at.file),
         exportedAs: [],
       };
-      const ownedHere = owners.get(normalizePath(node.getSourceFile().fileName)) === project;
+      const ownedHere = owners.get(toRealPath(node.getSourceFile().fileName)) === project;
       if (ownedHere) symbols.push(symbol);
       if (kind === 'constructor' && containerId) constructors.set(containerId, symbol);
       byNode.set(node, symbol);
@@ -1241,7 +1421,7 @@ function analyze(
     }
 
     for (const source of sources) {
-      visitStatements(owners.get(normalizePath(source.fileName)) === project, source.statements, null, false);
+      visitStatements(owners.get(toRealPath(source.fileName)) === project, source.statements, null, false);
     }
   }
 
@@ -1250,7 +1430,7 @@ function analyze(
   function collectExports(source: SourceFile): void {
     const moduleSymbol = moduleSymbolBySource.get(source);
     if (!moduleSymbol) return;
-    const file = portablePath(root, source.fileName);
+    const file = toPortableRealPath(source.fileName);
     for (const exported of exportsByModuleSymbol.get(moduleSymbol) ?? []) {
       let target = resolveSymbol(exported);
       if (!target) {
@@ -1473,29 +1653,35 @@ function analyze(
           );
         }
       }
-      using fallbackResolver = api.createModuleResolver(options);
-      const fallbackResults = runBatch(
-        api,
-        unresolvedEntries.map((entry) => {
-          const mode: ResolutionMode =
-            entry.kind === 'require'
-              ? ModuleKind.CommonJS
-              : entry.kind === 'dynamic-import'
-                ? ModuleKind.ESNext
-                : (resolvedModes.get(entry.specifier) ?? ModuleKind.None);
-          return fallbackResolver.resolveModuleName.gen(
-            entry.specifier.text,
-            dirname(entry.sourceFile.fileName),
-            mode,
-            {
-              snapshot,
-            },
-          );
-        }),
-      );
+      let ownedFallbackResolver: ModuleResolver | undefined;
+      const fallbackResolver = prepared.resolver ?? (ownedFallbackResolver = api.createModuleResolver(options));
+      let fallbackResults: ReturnType<typeof runBatch>;
+      try {
+        fallbackResults = runBatch(
+          api,
+          unresolvedEntries.map((entry) => {
+            const mode: ResolutionMode =
+              entry.kind === 'require'
+                ? ModuleKind.CommonJS
+                : entry.kind === 'dynamic-import'
+                  ? ModuleKind.ESNext
+                  : (resolvedModes.get(entry.specifier) ?? ModuleKind.None);
+            return fallbackResolver.resolveModuleName.gen(
+              entry.specifier.text,
+              dirname(entry.sourceFile.fileName),
+              mode,
+              {
+                snapshot,
+              },
+            );
+          }),
+        );
+      } finally {
+        ownedFallbackResolver?.dispose();
+      }
       for (let i = 0; i < unresolvedEntries.length; i++) {
         const entry = unresolvedEntries[i]!;
-        let resolved = fallbackResults[i]?.resolvedModule;
+        let resolved = (fallbackResults[i] as { resolvedModule?: ResolvedModule } | undefined)?.resolvedModule;
         if (resolved && /\.d\.[cm]?ts$/.test(resolved.resolvedFileName) && /^\.{1,2}\//.test(entry.specifier.text)) {
           const fromExt = extname(entry.sourceFile.fileName).toLowerCase();
           const specExt = extname(entry.specifier.text).toLowerCase();
@@ -1611,7 +1797,7 @@ function analyze(
       kind,
       location: location(specifier),
       typeOnly,
-      resolvedFile: resolved ? portablePath(root, resolved.resolvedFileName) : null,
+      resolvedFile: resolved ? toPortableRealPath(resolved.resolvedFileName) : null,
     });
     if (!resolved && !isBuiltin(specifier.text))
       diagnostics.push({
@@ -1702,7 +1888,7 @@ function analyze(
   }
 
   for (const source of owned) {
-    analyzed.add(portablePath(root, source.fileName));
+    analyzed.add(toPortableRealPath(source.fileName));
     collectExports(source);
     visit(source, null);
   }
@@ -1710,14 +1896,62 @@ function analyze(
   // Phase 5: Batched compiler diagnostics (keeping declared types authoritative when JS overrode .d.ts).
   const needsSeparateDiagnosticProgram = !skipTypecheck && resolvedJsFlag.value && jsWithAdjacentDeclaration.size > 0;
   let ownedDiagProgram: Program | undefined;
+  let ownedDiagSnapshot: Snapshot | undefined;
+  let ownedDiagBaseResolver: ModuleResolver | undefined;
+  let ownedDiagResolver: ModuleResolver | undefined;
   try {
-    const diagnosticProgram = needsSeparateDiagnosticProgram
-      ? (ownedDiagProgram = api.createProgram(
+    let diagnosticProgram: Program = program;
+    if (needsSeparateDiagnosticProgram) {
+      if (sfcByRealPath.size > 0) {
+        const baseDiagResolver = (ownedDiagBaseResolver = api.createModuleResolver(options));
+        ownedDiagResolver = api.createModuleResolver(options, {
+          resolveModuleName(moduleName, containingDirectory, resolutionMode, cbOptions) {
+            const sfcMatch = resolveSfcModuleName(
+              moduleName,
+              containingDirectory,
+              options,
+              project,
+              root,
+              sfcByRealPath,
+            );
+            if (sfcMatch) return sfcMatch;
+            const fallback = baseDiagResolver.resolveModuleName(
+              moduleName,
+              containingDirectory,
+              resolutionMode,
+              cbOptions,
+            );
+            const resolved = fallback.resolvedModule;
+            if (!resolved) return undefined;
+            return {
+              resolvedFileName: resolved.resolvedFileName,
+              ...(resolved.originalPath ? { originalPath: resolved.originalPath } : {}),
+              ...(resolved.packageId ? { packageId: resolved.packageId } : {}),
+            };
+          },
+        });
+        ownedDiagSnapshot = snapshot.update({
+          createPrograms: [
+            {
+              rootFiles: rootNames,
+              compilerOptions: options,
+              options: {
+                ...(project.references.length ? { projectReferences: project.references } : {}),
+                moduleResolver: ownedDiagResolver,
+              },
+            },
+          ],
+        });
+        diagnosticProgram = ownedDiagSnapshot.operation.createdPrograms![0]!;
+      } else {
+        ownedDiagProgram = api.createProgram(
           rootNames,
           options,
           project.references.length ? { projectReferences: project.references } : undefined,
-        ))
-      : program;
+        );
+        diagnosticProgram = ownedDiagProgram;
+      }
+    }
 
     const [syntactic, programDiags, semantic] = skipTypecheck
       ? [
@@ -1731,11 +1965,14 @@ function analyze(
         );
 
     for (const diagnostic of [...syntactic, ...programDiags, ...semantic]) {
-      if (!diagnostic.fileName || owners.get(normalizePath(diagnostic.fileName)) === project) {
+      if (!diagnostic.fileName || owners.get(toRealPath(diagnostic.fileName)) === project) {
         addCompilerDiagnostic(diagnostic);
       }
     }
   } finally {
     ownedDiagProgram?.dispose();
+    ownedDiagSnapshot?.dispose();
+    ownedDiagResolver?.dispose();
+    ownedDiagBaseResolver?.dispose();
   }
 }
