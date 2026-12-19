@@ -4,6 +4,7 @@ import type { BoundariesConfig, BoundaryRule } from './boundaries.ts';
 import { assertFrameworkPreset, type FrameworkPreset } from './framework-entries.ts';
 
 export interface ProjectConfig {
+  $schema?: string;
   projects?: string[];
   exclude?: string[];
   scopes?: {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { filterBoundariesBaseline, filterCyclesBaseline, filterDepsBaseline, loadBaselineReport } from './baseline.ts';
 import { boundariesMarkdown, boundariesText, checkBoundaries } from './boundaries.ts';
 import { callees, callers } from './call-graph.ts';
@@ -22,6 +23,7 @@ import { dependencyAudit, depsMarkdown, depsText } from './deps.ts';
 import { diffInventories, diffMarkdown, diffText } from './diff.ts';
 import type { Inventory } from './model.ts';
 import { frameworkEntries } from './framework-entries.ts';
+import { scaffoldConfig } from './init.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
 import { packageEntries, workspaceEntries } from './package-entries.ts';
 import type { ScanOptions } from './projects.ts';
@@ -140,10 +142,69 @@ async function runMcpCli(args: string[]): Promise<void> {
   });
 }
 
+/** Scaffold a static `code-inventory.json` config for `code-inventory init [directory] [...]`. */
+function runInitCli(args: string[]): void {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      output: { type: 'string' },
+      stdout: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.help) {
+    process.stdout.write(
+      'Usage: code-inventory init [directory] [--output new-file] [--stdout]\n' +
+        'Generate a static code-inventory.json configuration from manifests and project files without executing code.\n',
+    );
+    return;
+  }
+  if (positionals.length > 1) throw new Error('Provide at most one directory.');
+  if (values.stdout && values.output !== undefined) {
+    throw new Error('--stdout cannot be combined with --output.');
+  }
+  if (values.output !== undefined && values.output.trim() === '') {
+    throw new Error('Output path must not be empty.');
+  }
+  const directory = positionals[0] ?? '.';
+  const result = scaffoldConfig(directory);
+  const json = JSON.stringify(result.config, null, 2) + '\n';
+  if (values.stdout) {
+    process.stdout.write(json);
+    return;
+  }
+  const displayPath = values.output !== undefined ? values.output : join(directory, 'code-inventory.json');
+  const targetPath = values.output !== undefined ? resolve(values.output) : resolve(directory, 'code-inventory.json');
+  try {
+    writeFileSync(targetPath, json, { flag: 'wx' });
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST') {
+      throw new Error(
+        `Config file already exists: ${displayPath} (EEXIST). Refusing to overwrite; pass --output <new-file> or --stdout.`,
+      );
+    }
+    throw error;
+  }
+  const lines = [`Wrote ${displayPath}`];
+  if (result.reasons.length === 0) {
+    lines.push('- No workspace, package entry, or framework presets detected; wrote minimal configuration.');
+  } else {
+    for (const reason of result.reasons) {
+      lines.push(`- ${reason}`);
+    }
+  }
+  process.stdout.write(lines.join('\n') + '\n');
+}
+
 /** Run a read-only scan; output files must be new paths to avoid overwriting user work. */
 async function main(): Promise<void> {
   if (process.argv[2] === 'mcp') {
     await runMcpCli(process.argv.slice(3));
+    return;
+  }
+  if (process.argv[2] === 'init') {
+    runInitCli(process.argv.slice(3));
     return;
   }
   const { values, positionals } = parseArgs({
@@ -188,6 +249,7 @@ async function main(): Promise<void> {
   if (values.help) {
     process.stdout.write(
       'Usage: code-inventory [directory] [--config file] [--no-config] [--from inventory-json] [--diff before-inventory-json] [--cycles] [--check-boundaries] [--deps] [--baseline report-json] [--entry source-file] [--entry-glob glob] [--entry-symbol name-or-id] [--entry-exports] [--package-entries] [--workspace-entries] [--next-routes] [--next-app] [--preset name] [--include-reads] [--path name-or-id] [--callers name-or-id] [--callees name-or-id] [--depth n] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--format summary|json|markdown|mermaid|dot|sarif] [--symbol name-or-id] [--changed-since revision] [--output new-file] [--strict]\n' +
+        '       code-inventory init [directory] [--output new-file] [--stdout]\n' +
         '       code-inventory mcp [directory] [--config file] [--no-config] [--project config] [--exclude glob] [--test glob] [--tooling glob] [--production glob] [--skip-typecheck] [--watch]\n',
     );
     return;

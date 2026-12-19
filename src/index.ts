@@ -56,5 +56,7 @@ export { inventorySarif, cyclesSarif, boundariesSarif, depsSarif } from './sarif
 export type { SarifLog, SarifRule, SarifResult, SarifLocation } from './sarif.ts';
 export { loadConfig } from './config.ts';
 export type { ProjectConfig } from './config.ts';
+export { scaffoldConfig } from './init.ts';
+export type { ScaffoldConfigResult } from './init.ts';
 export { createMcpServer } from './mcp.ts';
 export type { McpServer, McpServerOptions } from './mcp.ts';

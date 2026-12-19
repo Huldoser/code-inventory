@@ -125,8 +125,15 @@ node dist/cli.js --from inventory.json --callees main</code></pre>
         </p>
         <h2 id="config">Save project defaults</h2>
         <p>
-          To avoid repeating project, scope, and entry flags on every run, add a static JSON
-          <code>code-inventory.json</code> file at the project root:
+          To generate a starter configuration automatically without executing project code, run
+          <code>code-inventory init</code> (add <code>--stdout</code> to preview without writing a file, or
+          <code>--output path/to/new-file.json</code> for a custom path; existing files are never overwritten):
+        </p>
+        <pre><code>npx code-inventory init .
+npx code-inventory init . --stdout</code></pre>
+        <p>
+          You can also create or edit a static JSON <code>code-inventory.json</code> file at the project root directly
+          to store project, scope, entry, and boundary defaults:
         </p>
         <pre><code>{
   "projects": ["tsconfig.build.json"],
