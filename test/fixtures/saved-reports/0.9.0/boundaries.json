@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "kind": "boundary-report",
+  "snapshotId": "6117a5b2039145f7dda0a49ed75eaebb3eb2e08e7836a0baa1342357a39178f4",
+  "completeness": "complete",
+  "diagnostics": [],
+  "rulesChecked": 2,
+  "violations": [
+    {
+      "rule": "no-cycles",
+      "kind": "cycle",
+      "from": "src/cycle/a.ts",
+      "to": "src/cycle/b.ts",
+      "specifier": "./b.js",
+      "moduleKind": "import",
+      "location": {
+        "file": "src/cycle/a.ts",
+        "start": 23,
+        "end": 31,
+        "line": 1,
+        "column": 24
+      },
+      "files": [
+        "src/cycle/a.ts",
+        "src/cycle/b.ts"
+      ],
+      "path": [
+        "src/cycle/a.ts",
+        "src/cycle/b.ts",
+        "src/cycle/a.ts"
+      ],
+      "message": "Circular module dependency: src/cycle/a.ts → src/cycle/b.ts → src/cycle/a.ts"
+    },
+    {
+      "rule": "ui-no-db",
+      "kind": "forbidden-import",
+      "from": "src/ui/view.ts",
+      "to": "src/db/store.ts",
+      "specifier": "../db/store.js",
+      "moduleKind": "import",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 27,
+        "end": 43,
+        "line": 1,
+        "column": 28
+      },
+      "message": "src/ui/view.ts must not import src/db/store.ts (rule: ui-no-db)"
+    }
+  ]
+}

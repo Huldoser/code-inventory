@@ -1,0 +1,339 @@
+{
+  "snapshotId": "6117a5b2039145f7dda0a49ed75eaebb3eb2e08e7836a0baa1342357a39178f4",
+  "entries": [
+    "src/app.ts"
+  ],
+  "completeness": "complete",
+  "diagnostics": [],
+  "reached": [
+    {
+      "id": "module:src/app.ts",
+      "via": null
+    },
+    {
+      "id": "src/app.ts:236:function",
+      "via": {
+        "from": "module:src/app.ts",
+        "kind": "call",
+        "location": {
+          "file": "src/app.ts",
+          "start": 377,
+          "end": 381,
+          "line": 13,
+          "column": 1
+        }
+      }
+    },
+    {
+      "id": "module:src/callbacks.ts",
+      "via": {
+        "from": "module:src/app.ts",
+        "kind": "import",
+        "location": {
+          "file": "src/app.ts",
+          "start": 139,
+          "end": 155,
+          "line": 4,
+          "column": 35
+        }
+      }
+    },
+    {
+      "id": "module:src/cycle/a.ts",
+      "via": {
+        "from": "module:src/app.ts",
+        "kind": "import",
+        "location": {
+          "file": "src/app.ts",
+          "start": 180,
+          "end": 194,
+          "line": 5,
+          "column": 24
+        }
+      }
+    },
+    {
+      "id": "module:src/ui/view.ts",
+      "via": {
+        "from": "module:src/app.ts",
+        "kind": "import",
+        "location": {
+          "file": "src/app.ts",
+          "start": 219,
+          "end": 233,
+          "line": 6,
+          "column": 24
+        }
+      }
+    },
+    {
+      "id": "src/callbacks.ts:57:function",
+      "via": {
+        "from": "src/app.ts:236:function",
+        "kind": "call",
+        "location": {
+          "file": "src/app.ts",
+          "start": 271,
+          "end": 279,
+          "line": 9,
+          "column": 3
+        }
+      }
+    },
+    {
+      "id": "src/ui/view.ts:97:function",
+      "via": {
+        "from": "src/app.ts:236:function",
+        "kind": "call",
+        "location": {
+          "file": "src/app.ts",
+          "start": 300,
+          "end": 306,
+          "line": 10,
+          "column": 11
+        }
+      }
+    },
+    {
+      "id": "src/cycle/a.ts:34:function",
+      "via": {
+        "from": "src/app.ts:236:function",
+        "kind": "call",
+        "location": {
+          "file": "src/app.ts",
+          "start": 320,
+          "end": 326,
+          "line": 10,
+          "column": 31
+        }
+      }
+    },
+    {
+      "id": "module:src/cycle/b.ts",
+      "via": {
+        "from": "module:src/cycle/a.ts",
+        "kind": "import",
+        "location": {
+          "file": "src/cycle/a.ts",
+          "start": 23,
+          "end": 31,
+          "line": 1,
+          "column": 24
+        }
+      }
+    },
+    {
+      "id": "module:src/db/store.ts",
+      "via": {
+        "from": "module:src/ui/view.ts",
+        "kind": "import",
+        "location": {
+          "file": "src/ui/view.ts",
+          "start": 27,
+          "end": 43,
+          "line": 1,
+          "column": 28
+        }
+      }
+    },
+    {
+      "id": "module:src/ns.ts",
+      "via": {
+        "from": "module:src/ui/view.ts",
+        "kind": "import",
+        "location": {
+          "file": "src/ui/view.ts",
+          "start": 84,
+          "end": 94,
+          "line": 2,
+          "column": 40
+        }
+      }
+    },
+    {
+      "id": "src/ns.ts:107:function",
+      "via": {
+        "from": "src/ui/view.ts:97:function",
+        "kind": "call",
+        "location": {
+          "file": "src/ui/view.ts",
+          "start": 151,
+          "end": 163,
+          "line": 5,
+          "column": 10
+        }
+      }
+    },
+    {
+      "id": "src/db/store.ts:0:function",
+      "via": {
+        "from": "src/ui/view.ts:97:function",
+        "kind": "call",
+        "location": {
+          "file": "src/ui/view.ts",
+          "start": 164,
+          "end": 174,
+          "line": 5,
+          "column": 23
+        }
+      }
+    },
+    {
+      "id": "src/cycle/b.ts:34:function",
+      "via": {
+        "from": "src/cycle/a.ts:34:function",
+        "kind": "call",
+        "location": {
+          "file": "src/cycle/a.ts",
+          "start": 103,
+          "end": 109,
+          "line": 4,
+          "column": 22
+        }
+      }
+    }
+  ],
+  "declarations": [
+    {
+      "id": "src/app.ts:236:function",
+      "name": "main",
+      "location": {
+        "file": "src/app.ts",
+        "start": 236,
+        "end": 375,
+        "line": 8,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "src/callbacks.ts:0:function",
+      "name": "onReady",
+      "location": {
+        "file": "src/callbacks.ts",
+        "start": 0,
+        "end": 55,
+        "line": 1,
+        "column": 1
+      },
+      "status": "no-known-path"
+    },
+    {
+      "id": "src/callbacks.ts:57:function",
+      "name": "register",
+      "location": {
+        "file": "src/callbacks.ts",
+        "start": 57,
+        "end": 130,
+        "line": 5,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "src/cycle/a.ts:34:function",
+      "name": "cycleA",
+      "location": {
+        "file": "src/cycle/a.ts",
+        "start": 34,
+        "end": 127,
+        "line": 3,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "src/cycle/b.ts:34:function",
+      "name": "cycleB",
+      "location": {
+        "file": "src/cycle/b.ts",
+        "start": 34,
+        "end": 127,
+        "line": 3,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "src/db/store.ts:0:function",
+      "name": "loadRecord",
+      "location": {
+        "file": "src/db/store.ts",
+        "start": 0,
+        "end": 63,
+        "line": 1,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "src/ns.ts:107:function",
+      "name": "label",
+      "location": {
+        "file": "src/ns.ts",
+        "start": 107,
+        "end": 184,
+        "line": 5,
+        "column": 3
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "src/orphan.ts:0:function",
+      "name": "lonely",
+      "location": {
+        "file": "src/orphan.ts",
+        "start": 0,
+        "end": 48,
+        "line": 1,
+        "column": 1
+      },
+      "status": "no-known-path"
+    },
+    {
+      "id": "src/ui/view.ts:97:function",
+      "name": "render",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 97,
+        "end": 215,
+        "line": 4,
+        "column": 1
+      },
+      "status": "reachable"
+    }
+  ],
+  "indirectlyReferenced": [
+    {
+      "id": "src/callbacks.ts:0:function",
+      "name": "onReady",
+      "location": {
+        "file": "src/callbacks.ts",
+        "start": 0,
+        "end": 55,
+        "line": 1,
+        "column": 1
+      },
+      "references": [
+        {
+          "from": "src/app.ts:236:function",
+          "location": {
+            "file": "src/app.ts",
+            "start": 280,
+            "end": 287,
+            "line": 9,
+            "column": 12
+          }
+        }
+      ]
+    }
+  ],
+  "unreachedFiles": [
+    "src/orphan.ts"
+  ],
+  "limitations": [
+    "Paths follow resolved direct calls, construction and source module edges. Conditional code can contribute a path.",
+    "Callbacks, external API consumers, framework dispatch, class initialization and computed imports can hide paths.",
+    "No known path is relative to the selected entries and supported edges. Runtime execution is unknown."
+  ]
+}

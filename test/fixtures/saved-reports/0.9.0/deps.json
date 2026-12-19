@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "kind": "dependency-audit",
+  "snapshotId": "6117a5b2039145f7dda0a49ed75eaebb3eb2e08e7836a0baa1342357a39178f4",
+  "completeness": "complete",
+  "diagnostics": [],
+  "packages": [
+    {
+      "manifest": "package.json",
+      "name": "v09-fixture",
+      "unlisted": [
+        {
+          "name": "ghost-pkg",
+          "sites": [
+            {
+              "specifier": "ghost-pkg",
+              "location": {
+                "file": "src/app.ts",
+                "start": 61,
+                "end": 72,
+                "line": 2,
+                "column": 25
+              },
+              "typeOnly": false,
+              "scope": "production"
+            }
+          ]
+        }
+      ],
+      "devInProduction": [
+        {
+          "name": "devleak",
+          "sites": [
+            {
+              "specifier": "devleak",
+              "location": {
+                "file": "src/app.ts",
+                "start": 26,
+                "end": 35,
+                "line": 1,
+                "column": 27
+              },
+              "typeOnly": false,
+              "scope": "production"
+            }
+          ]
+        }
+      ],
+      "noStaticImports": [
+        {
+          "name": "unuseddep",
+          "section": "dependencies"
+        },
+        {
+          "name": "unuseddev",
+          "section": "devDependencies"
+        }
+      ],
+      "referencedOutsideImports": [
+        {
+          "name": "@changesets/changelog-github",
+          "section": "devDependencies",
+          "sources": [
+            ".changeset/config.json:changelog"
+          ]
+        },
+        {
+          "name": "eslint",
+          "section": "devDependencies",
+          "sources": [
+            "script:lint"
+          ]
+        },
+        {
+          "name": "prettier",
+          "section": "devDependencies",
+          "sources": [
+            "script:format"
+          ]
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Static import, package.json script, and config evidence only; peer consumers, dynamic plugins, and runtime-loaded packages may use dependencies outside static analysis.",
+    "Dynamic non-literal imports and require() calls cannot be mapped to package names."
+  ]
+}
