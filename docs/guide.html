@@ -107,7 +107,11 @@ node dist/cli.js --from inventory.json --callees main</code></pre>
         <p>
           For libraries whose public entry files export functions or classes for external callers, combine a file entry
           option such as <code>--package-entries</code> or <code>--entry</code> with <code>--entry-exports</code> to
-          trace calls from those exported declarations as well.
+          trace calls from those exported declarations as well. For Vue, Svelte, and Astro projects, the scanner
+          statically extracts inline <code>&lt;script&gt;</code> blocks and <code>.astro</code> frontmatter with exact
+          source line and column coordinates (template markup expressions are not evaluated or executed), and framework
+          presets such as <code>--preset vue</code>, <code>--preset sveltekit</code>, and <code>--preset astro</code>
+          select component entry files automatically.
         </p>
         <p>
           In JSON, start at a reached node and follow <code>via.from</code> until you reach an entry. Each step gives

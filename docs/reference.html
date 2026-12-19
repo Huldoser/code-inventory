@@ -223,10 +223,11 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             Each entry origin lists the manifest, field and analyzed file. Compiled targets use TypeScript output
             mappings first and fall back to an unambiguous bundler-convention analyzed source file (for example
             <code>dist/</code>, <code>build/</code>, <code>lib/</code>, or <code>out/</code> targets mapping to a unique
-            analyzed file under <code>src/</code>). Non-JS/TS assets (such as <code>.css</code>, <code>.json</code>,
-            <code>.astro</code>, <code>.vue</code>, <code>.svelte</code>, and declaration files) and targets in
-            individual members that still cannot be mapped are skipped as long as at least one workspace entry resolves.
-            Use --project when an explicit emitting compiler config is needed.
+            analyzed file under <code>src/</code>). Analyzed <code>.vue</code>, <code>.svelte</code>, and
+            <code>.astro</code> entries resolve directly; non-code assets (such as <code>.css</code>,
+            <code>.json</code>, declaration files, and unanalyzed component files) and targets in individual members
+            that still cannot be mapped are skipped as long as at least one workspace entry resolves. Use --project when
+            an explicit emitting compiler config is needed.
           </dd>
           <dt><code>--next-routes</code></dt>
           <dd>
@@ -256,14 +257,19 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             <code>&lt;script src="..."&gt;</code> entries from <code>index.html</code>, <code>vite.config.*</code>, or
             <code>src/main.*</code>/<code>src/index.*</code> fallback),
             <code>vitest</code> (<code>vitest.config.*</code>, <code>vitest.workspace.*</code>, and
-            <code>*.test.*</code>/<code>*.spec.*</code> files), <code>react-router</code> (Remix / React Router v7
+            <code>*.test.*</code>/<code>*.spec.*</code> files), <code>vue</code> (<code>src/App.vue</code>,
+            <code>src/main.*</code>, <code>index.html</code> <code>&lt;script src="..."&gt;</code> entries, and
+            <code>vue.config.*</code>/<code>vite.config.*</code>), <code>react-router</code> (Remix / React Router v7
             <code>root</code>, <code>entry.client</code>/<code>entry.server</code>, <code>routes</code>, and route
             loaders/actions/components), <code>sveltekit</code> (<code>svelte.config.*</code>, <code>hooks</code>,
-            <code>params</code>, <code>+page</code>/<code>+layout</code>/<code>+server</code> files),
-            <code>astro</code> (<code>astro.config.*</code>, middleware, content config, actions, and
-            <code>src/pages/**/*.[jt]s</code> endpoints), <code>next-pages</code> (Next.js Pages Router pages, API
-            routes, and middleware), and <code>next-app</code> (alias for <code>--next-app</code>). Library callers can
-            use <code>frameworkEntries(directory, inventory, presets)</code>.
+            <code>params</code>, <code>+page</code>/<code>+layout</code>/<code>+server</code> JS/TS files, and
+            <code>+page.svelte</code>/<code>+layout.svelte</code>/<code>+error.svelte</code> routes),
+            <code>astro</code> (<code>astro.config.*</code>, middleware, content config, actions,
+            <code>src/pages/**/*.[jt]s</code> endpoints, and <code>src/pages/**/*.astro</code> pages, with monorepo
+            package fallback such as <code>docs/astro.config.*</code> and <code>docs/src/pages/**/*.astro</code> when no
+            root-level Astro entries exist), <code>next-pages</code> (Next.js Pages Router pages, API routes, and
+            middleware), and <code>next-app</code> (alias for <code>--next-app</code>). Library callers can use
+            <code>frameworkEntries(directory, inventory, presets)</code>.
           </dd>
           <dt><code>--package-entries</code></dt>
           <dd>
@@ -271,11 +277,12 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             <code>module</code> when <code>exports</code> is absent), <code>bin</code> targets, and local runtime
             targets resolved from referenced <code>#imports</code> subpath imports in <code>package.json</code>. All
             runtime conditions and array alternatives contribute roots, while external bare package specifiers in
-            <code>imports</code>, type-only branches, declaration files, and non-JS/TS assets (such as
-            <code>.json</code>, <code>.css</code>, <code>.astro</code>, <code>.vue</code>, and <code>.svelte</code>) are
-            skipped. Unreferenced <code>#imports</code> entries are not treated as public roots. Combine with --entry
-            for framework or implicit roots. For compiled packages select the emitting --project so the compiler can map
-            outputs to analyzed inputs; when no compiler output mapping exists (such as with bundlers or
+            <code>imports</code>, type-only branches, declaration files, and non-code assets (such as
+            <code>.json</code>, <code>.css</code>, and unanalyzed component files) are skipped, while analyzed
+            <code>.vue</code>, <code>.svelte</code>, and <code>.astro</code> entries resolve directly. Unreferenced
+            <code>#imports</code> entries are not treated as public roots. Combine with --entry for framework or
+            implicit roots. For compiled packages select the emitting --project so the compiler can map outputs to
+            analyzed inputs; when no compiler output mapping exists (such as with bundlers or
             <code>noEmit: true</code>), compiled targets under <code>dist/</code>, <code>build/</code>,
             <code>lib/</code>, <code>out/</code>, or the package root fall back to a unique matching analyzed source
             file (or fail if none or multiple match). Subpath patterns such as
@@ -399,10 +406,12 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           <code>react-router.config.*</code> or <code>(app|src)/root.*</code> → <code>react-router</code>;
           <code>@sveltejs/kit</code> + <code>svelte.config.*</code> or <code>src/routes/</code> →
           <code>sveltekit</code>; <code>astro</code> + <code>astro.config.*</code> → <code>astro</code>;
-          <code>vite</code> + <code>index.html</code> or <code>vite.config.*</code> → <code>vite</code> when no
-          meta-framework already owns the app; and <code>vitest</code> + <code>vitest.config.*</code> or
-          <code>vitest.workspace.*</code> → <code>vitest</code> only when no workspace, package, or app framework
-          entries were detected). Library callers can call <code>scaffoldConfig(rootDirectory)</code> directly.
+          <code>vue</code> + <code>src/App.vue</code>, <code>vue.config.*</code>, or <code>.vue</code> files alongside a
+          root Vite/main entry → <code>vue</code>; <code>vite</code> + <code>index.html</code> or
+          <code>vite.config.*</code> → <code>vite</code> when no meta-framework or Vue already owns the app; and
+          <code>vitest</code> + <code>vitest.config.*</code> or <code>vitest.workspace.*</code> →
+          <code>vitest</code> only when no workspace, package, or app framework entries were detected). Library callers
+          can call <code>scaffoldConfig(rootDirectory)</code> directly.
         </p>
         <pre><code>{
   "$schema": "./node_modules/code-inventory/docs/config-schema.json",
@@ -607,14 +616,25 @@ node dist/cli.js mcp [directory] [options]</code></pre>
         <h2 id="projects">Project selection</h2>
         <pre><code>node dist/cli.js . --project tsconfig.build.json --exclude '**/generated/**' --test 'qa/**'</code></pre>
         <p>
-          The scanner discovers TS, TSX, JS, JSX, MTS, CTS, MJS, and CJS files. By default it reads the root
-          <code>tsconfig.json</code>, falling back to <code>jsconfig.json</code>. In npm or pnpm workspace monorepos
-          (with <code>package.json</code> <code>workspaces</code> or <code>pnpm-workspace.yaml</code>), when no root
-          solution <code>references</code> are declared, the scanner also auto-discovers per-workspace
+          The scanner discovers TS, TSX, JS, JSX, MTS, CTS, MJS, CJS, and Single File Component (<code>.vue</code>,
+          <code>.svelte</code>, and <code>.astro</code>) files. By default it reads the root <code>tsconfig.json</code>,
+          falling back to <code>jsconfig.json</code>. In npm or pnpm workspace monorepos (with <code>package.json</code>
+          <code>workspaces</code> or <code>pnpm-workspace.yaml</code>), when no root solution
+          <code>references</code> are declared, the scanner also auto-discovers per-workspace
           <code>tsconfig.json</code> (or <code>jsconfig.json</code>) files across matched workspace members and follows
           their project references. When no configs exist, it falls back to discovered source. Configs supply compiler
           options, root file selection, and path aliases. A solution config with an empty <code>files</code> list can
           select a reference graph. Imported source may enter a program even when excluded from the config’s root list.
+        </p>
+        <p>
+          For <code>.vue</code>, <code>.svelte</code>, and <code>.astro</code> files, a linear zero-execution scanner
+          extracts inline <code>&lt;script&gt;</code> blocks (including Vue <code>&lt;script setup&gt;</code>, Svelte
+          <code>&lt;script module&gt;</code> / <code>context="module"</code>, and
+          <code>lang="ts"|"tsx"|"js"|"jsx"</code>) and leading <code>.astro</code> <code>---</code> TypeScript
+          frontmatter into coordinate-preserving virtual source, ignoring non-JS/TS script types such as
+          <code>application/ld+json</code>. Template-only components still resolve as analyzed modules for import graphs
+          and reachability. Template markup expressions, directives, and framework compiler macros are not executed or
+          evaluated; declarations referenced solely inside template markup may appear unused in static script analysis.
         </p>
         <p>
           Each file is counted once. If multiple configs explicitly include a file, the one with the shortest relative

@@ -315,3 +315,214 @@ export function projectOwners(projects: Project[]): Map<string, Project> {
   }
   return owners;
 }
+
+interface ConfigSfcMeta {
+  configDir: string;
+  isSolutionOnly: boolean;
+  defaultInclude: boolean;
+  explicitFiles: Set<string>;
+  excludeMatcher: (relPath: string) => boolean;
+  directIncludeMatcher: (relPath: string) => boolean;
+  relaxedIncludeMatcher: (relPath: string) => boolean;
+  allowsParentRelativeInclude: boolean;
+}
+
+function normalizeTsConfigPattern(raw: string, declaringDir: string, rootConfigDir: string): string {
+  const substituted = raw.replaceAll('${configDir}', rootConfigDir);
+  const slashed = substituted.replaceAll('\\', '/').replace(/\/+$/, '');
+  if (!slashed || slashed === '.') return '**/*';
+  const resolvedBase =
+    declaringDir !== rootConfigDir && !posix.isAbsolute(slashed)
+      ? posix.relative(rootConfigDir, posix.join(declaringDir, slashed))
+      : slashed;
+  const cleaned = resolvedBase.replace(/^\.\//, '');
+  if (!cleaned || cleaned === '.') return '**/*';
+  return cleaned;
+}
+
+function expandTsConfigGlobs(patterns: readonly string[]): string[] {
+  const expanded: string[] = [];
+  for (const pattern of patterns) {
+    expanded.push(pattern);
+    const hasGlob = /[*?[\]{}]/.test(pattern);
+    const hasExt = /\.[a-z0-9]+$/i.test(posix.basename(pattern));
+    if (!hasGlob && !hasExt) {
+      expanded.push(`${pattern}/**/*`);
+    }
+  }
+  return expanded;
+}
+
+function relaxJsTsIncludeGlobs(patterns: readonly string[]): string[] {
+  const relaxed: string[] = [];
+  const jsTsSuffix = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
+  for (const pattern of patterns) {
+    if (!pattern.includes('*')) continue;
+    if (jsTsSuffix.test(pattern)) {
+      relaxed.push(pattern.replace(jsTsSuffix, '.@(vue|svelte|astro)'));
+    }
+  }
+  return relaxed;
+}
+
+function readRawTsConfigFields(
+  configPath: string,
+  rootConfigDir: string,
+  visited = new Set<string>(),
+): {
+  files?: { patterns: string[]; dir: string };
+  include?: { patterns: string[]; dir: string };
+  exclude?: { patterns: string[]; dir: string };
+} {
+  const normalized = normalizePath(configPath);
+  if (visited.has(normalized) || !existsSync(configPath)) return {};
+  visited.add(normalized);
+
+  let parsed: unknown;
+  try {
+    parsed = parseJsonc(readFileSync(configPath, 'utf8'));
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== 'object') return {};
+  const obj = parsed as Record<string, unknown>;
+
+  let merged: {
+    files?: { patterns: string[]; dir: string };
+    include?: { patterns: string[]; dir: string };
+    exclude?: { patterns: string[]; dir: string };
+  } = {};
+
+  const rawExtends = obj.extends;
+  const extendsList =
+    typeof rawExtends === 'string'
+      ? [rawExtends]
+      : Array.isArray(rawExtends)
+        ? rawExtends.filter((item): item is string => typeof item === 'string')
+        : [];
+  for (const spec of extendsList) {
+    const basePath = resolveExtendedConfigPath(configPath, spec);
+    if (basePath) {
+      const base = readRawTsConfigFields(basePath, rootConfigDir, visited);
+      merged = { ...merged, ...base };
+    }
+  }
+
+  const dir = normalizePath(dirname(configPath));
+  if (Array.isArray(obj.files) && obj.files.every((x): x is string => typeof x === 'string')) {
+    merged.files = { patterns: obj.files, dir };
+  }
+  if (Array.isArray(obj.include) && obj.include.every((x): x is string => typeof x === 'string')) {
+    merged.include = { patterns: obj.include, dir };
+  }
+  if (Array.isArray(obj.exclude) && obj.exclude.every((x): x is string => typeof x === 'string')) {
+    merged.exclude = { patterns: obj.exclude, dir };
+  }
+  return merged;
+}
+
+function readConfigSfcMeta(configPath: string): ConfigSfcMeta {
+  const configDir = normalizePath(dirname(configPath));
+  const raw = readRawTsConfigFields(configPath, configDir);
+  const explicitFiles = new Set<string>();
+  if (raw.files) {
+    for (const entry of raw.files.patterns) {
+      const substituted = entry.replaceAll('${configDir}', configDir);
+      explicitFiles.add(normalizePath(resolve(raw.files.dir, substituted)));
+    }
+  }
+  const isSolutionOnly = raw.files !== undefined && raw.files.patterns.length === 0 && raw.include === undefined;
+  const defaultInclude = raw.include === undefined && raw.files === undefined;
+
+  const excludePatterns = raw.exclude
+    ? expandTsConfigGlobs(raw.exclude.patterns.map((p) => normalizeTsConfigPattern(p, raw.exclude!.dir, configDir)))
+    : [];
+  const excludeMatcher = excludePatterns.length ? picomatch(excludePatterns, { posix: true, dot: true }) : () => false;
+
+  const includePatterns = raw.include
+    ? raw.include.patterns.map((p) => normalizeTsConfigPattern(p, raw.include!.dir, configDir))
+    : [];
+  const expandedIncludes = expandTsConfigGlobs(includePatterns);
+  const directIncludeMatcher = expandedIncludes.length
+    ? picomatch(expandedIncludes, { posix: true, dot: true })
+    : () => false;
+
+  const relaxedIncludes = relaxJsTsIncludeGlobs(includePatterns);
+  const relaxedIncludeMatcher = relaxedIncludes.length
+    ? picomatch(relaxedIncludes, { posix: true, dot: true })
+    : () => false;
+
+  const allowsParentRelativeInclude = includePatterns.some((p) => p.startsWith('..'));
+
+  return {
+    configDir,
+    isSolutionOnly,
+    defaultInclude,
+    explicitFiles,
+    excludeMatcher,
+    directIncludeMatcher,
+    relaxedIncludeMatcher,
+    allowsParentRelativeInclude,
+  };
+}
+
+/**
+ * Assign each eligible Single File Component (`.vue`, `.svelte`, `.astro`) to at most one owning TypeScript project,
+ * respecting `tsconfig.json` `include`, `exclude`, `files`, and directory proximity.
+ */
+export function assignSfcOwners(
+  projects: readonly Project[],
+  sfcFiles: readonly string[],
+  owners: Map<string, Project>,
+): Map<Project, string[]> {
+  const byProject = new Map<Project, string[]>();
+  if (!sfcFiles.length || !projects.length) return byProject;
+
+  if (projects.length === 1 && projects[0]!.path === null) {
+    const defaultProject = projects[0]!;
+    for (const file of sfcFiles) owners.set(file, defaultProject);
+    byProject.set(defaultProject, [...sfcFiles]);
+    return byProject;
+  }
+
+  const configured = projects
+    .filter((project): project is Project & { path: string } => project.path !== null)
+    .map((project) => ({ project, meta: readConfigSfcMeta(project.path) }));
+
+  for (const sfcFile of sfcFiles) {
+    let best: { project: Project & { path: string }; tier: 1 | 2; depth: number } | null = null;
+    for (const { project, meta } of configured) {
+      if (meta.isSolutionOnly) continue;
+      const rel = posix.relative(meta.configDir, sfcFile);
+      const inside = rel !== '' && !rel.startsWith('..') && !posix.isAbsolute(rel);
+      if (!inside && !meta.allowsParentRelativeInclude && !meta.explicitFiles.has(sfcFile)) continue;
+      if (inside && meta.excludeMatcher(rel)) continue;
+
+      let tier: 1 | 2 | null = null;
+      if (meta.explicitFiles.has(sfcFile) || (inside && meta.defaultInclude) || meta.directIncludeMatcher(rel)) {
+        tier = 1;
+      } else if (inside && meta.relaxedIncludeMatcher(rel)) {
+        tier = 2;
+      }
+      if (tier === null) continue;
+
+      const depth = rel.split('/').length;
+      if (
+        !best ||
+        tier < best.tier ||
+        (tier === best.tier && depth < best.depth) ||
+        (tier === best.tier && depth === best.depth && compare(project.path, best.project.path) < 0)
+      ) {
+        best = { project, tier, depth };
+      }
+    }
+    if (best) {
+      owners.set(sfcFile, best.project);
+      const list = byProject.get(best.project) ?? [];
+      list.push(sfcFile);
+      byProject.set(best.project, list);
+    }
+  }
+
+  return byProject;
+}
