@@ -366,7 +366,10 @@ function resolveSfcModuleName(
       ) {
         const matched = moduleName.slice(prefix.length, moduleName.length - suffix.length);
         for (const target of paths[key] ?? []) {
-          const substituted = target.replace('*', matched);
+          const targetStar = target.indexOf('*');
+          if (targetStar !== -1 && target.indexOf('*', targetStar + 1) !== -1) continue;
+          const substituted =
+            targetStar === -1 ? target : target.slice(0, targetStar) + matched + target.slice(targetStar + 1);
           const candidate = normalizePath(resolve(pathsBase, substituted));
           const found = sfcByRealPath.get(candidate);
           if (found) return { resolvedFileName: found.virtualPath };

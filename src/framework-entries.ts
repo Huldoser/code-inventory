@@ -244,6 +244,20 @@ function selectByConventions(
   return result;
 }
 
+const ASTRO_CONFIG_FILE_PATTERN = /^astro\.config\.[cm]?[jt]s$/;
+
+function extractAstroMonorepoPagePrefix(file: string): string | undefined {
+  if (!file.endsWith('.astro')) return undefined;
+  const marker = '/src/pages/';
+  const pagesIdx = file.lastIndexOf(marker);
+  if (pagesIdx <= 0) return undefined;
+  const rest = file.slice(pagesIdx + marker.length);
+  const segments = rest.split('/');
+  if (segments.some((segment) => segment.length === 0)) return undefined;
+  if (segments[segments.length - 1]!.length <= '.astro'.length) return undefined;
+  return file.slice(0, pagesIdx + 1);
+}
+
 function selectAstroEntries(
   inventory: Inventory,
   analyzedFiles: readonly string[],
@@ -256,14 +270,14 @@ function selectAstroEntries(
   const packagePrefixes = new Set<string>();
   for (const file of analyzedFiles) {
     if (isTestPath(file)) continue;
-    const configMatch = /^(.+\/)astro\.config\.[cm]?[jt]s$/.exec(file);
-    if (configMatch) {
-      packagePrefixes.add(configMatch[1]!);
+    const lastSlash = file.lastIndexOf('/');
+    if (lastSlash > 0 && ASTRO_CONFIG_FILE_PATTERN.test(file.slice(lastSlash + 1))) {
+      packagePrefixes.add(file.slice(0, lastSlash + 1));
       continue;
     }
-    const pageMatch = /^(.+\/)src\/pages\/(?:[^/]+\/)*[^/]+\.astro$/.exec(file);
-    if (pageMatch) {
-      packagePrefixes.add(pageMatch[1]!);
+    const pagePrefix = extractAstroMonorepoPagePrefix(file);
+    if (pagePrefix) {
+      packagePrefixes.add(pagePrefix);
     }
   }
 
