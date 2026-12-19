@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import ts from 'typescript';
 import { sourceExtension } from './discovery.ts';
 import type { CodeSymbol, Inventory, Reference } from './model.ts';
 import { escapeMarkdown } from './report.ts';
@@ -209,11 +209,20 @@ export function changeImpact(directory: string, base: string, inventory: Invento
   const changed = new Set<CodeSymbol>();
   const notes: DiffNote[] = [];
 
+  function readFileIfExists(filePath: string): string | undefined {
+    if (!existsSync(filePath)) return undefined;
+    try {
+      return readFileSync(filePath, 'utf8');
+    } catch {
+      return undefined;
+    }
+  }
+
   function readTargetSource(path: string, canonicalPath: string): string {
     if (headTree) {
       return git(directory, 'show', `${headTree}:${prefix}${path}`);
     }
-    const source = ts.sys.readFile(resolve(directory, path)) ?? ts.sys.readFile(resolve(directory, canonicalPath));
+    const source = readFileIfExists(resolve(directory, path)) ?? readFileIfExists(resolve(directory, canonicalPath));
     if (source === undefined) throw new Error(`Cannot read changed file: ${path}`);
     return source;
   }

@@ -467,7 +467,8 @@
           <code>true</code> so working-tree edits are always current unless <code>refresh: false</code> is passed). Pass
           <code>--watch</code> (or <code>createMcpServer({ watch: true })</code>) to watch analyzed directories with
           <code>fs.watch</code> and automatically mark cached snapshots dirty when files change; call
-          <code>server.close()</code> when using <code>createMcpServer()</code> programmatically to release watchers.
+          <code>server.close()</code> (or use <code>using server = createMcpServer(...)</code>) when using
+          <code>createMcpServer()</code> programmatically to release incremental scanner processes and watchers.
         </p>
         <dl>
           <dt><code>scan_summary</code></dt>
@@ -681,30 +682,31 @@
           filterCyclesBaseline, filterDepsBaseline, reachability, packageEntries, workspaceEntries, nextRouteEntries,
           nextAppEntries, frameworkEntries, FRAMEWORK_PRESETS, entryPath, changeImpact, and diffInventories. scan reads
           a directory synchronously; createScanner(root, options?) returns a reusable incremental scanner
-          (<code>scan(options?)</code>, <code>reset()</code>) that reuses unchanged TypeScript ASTs and programs across
-          edits. loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig from
-          explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
-          (returning null when absent). createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with
-          handleMessage(rawLine), close(), incremental snapshot caching, and optional <code>watch</code> mode. Pure
-          query functions operate solely on an inventory or reachability report, while <code>packageEntries</code>,
-          <code>workspaceEntries</code>, <code>frameworkEntries</code>, <code>dependencyAudit</code>,
-          <code>changeImpact</code>, and <code>loadBaselineReport</code> also read manifests, HTML/config files, saved
-          reports, or Git history from disk. callers(inventory, selector, options?) and callees(inventory, selector,
-          options?) traverse resolved call, construction, and JSX edges in reverse or forward breadth-first order with
-          an optional <code>{ maxDepth }</code> limit. workspaceEntries(directory, inventory) reads
-          <code>package.json</code> <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and returns manifest
-          origins. nextRouteEntries(inventory) returns route files and handler IDs. nextAppEntries(inventory) returns
-          Next.js App Router convention files and directly resolved callable framework export IDs.
-          changeImpact(directory, base, inventory) queries Git against the current matching scan and returns the
-          structured change report. diffInventories(before, after) compares two snapshots structurally without
-          rescanning. Pass the packageEntries result to reachability. entryPath(report, symbolId) returns the ordered
-          nodes of one shortest path, including the selected file or invocation root and target, or null for an
-          unreached ID. Select the ID with usages. Each non-root node carries the edge kind and source location.
-          summary, usageText, callGraphText, cyclesText, cyclesMarkdown, boundariesText, boundariesMarkdown, depsText,
-          depsMarkdown, diffText, markdown, changeImpactMarkdown(report, inventory), diffMarkdown(diff),
-          moduleGraphMermaid, moduleGraphDot, callGraphMermaid, callGraphDot, reachabilityMermaid, reachabilityDot,
-          inventorySarif, cyclesSarif, boundariesSarif, and depsSarif render display text, diagrams, and SARIF 2.1.0
-          logs.
+          (<code>scan(options?)</code>, <code>reset()</code>, <code>close()</code>, and <code>Symbol.dispose</code>)
+          that reuses the native TypeScript 7 compiler process and incremental Snapshot state across edits — call
+          <code>close()</code> or bind with <code>using</code> when finished. loadConfig(directory, explicitPath?) reads
+          and strictly validates a static JSON ProjectConfig from explicitPath (resolved relative to process.cwd()) or
+          auto-discovers code-inventory.json in directory (returning null when absent). createMcpServer(options?) builds
+          an in-process JSON-RPC 2.0 MCP server with handleMessage(rawLine), close(), <code>Symbol.dispose</code>,
+          incremental snapshot caching, and optional <code>watch</code> mode. Pure query functions operate solely on an
+          inventory or reachability report, while <code>packageEntries</code>, <code>workspaceEntries</code>,
+          <code>frameworkEntries</code>, <code>dependencyAudit</code>, <code>changeImpact</code>, and
+          <code>loadBaselineReport</code> also read manifests, HTML/config files, saved reports, or Git history from
+          disk. callers(inventory, selector, options?) and callees(inventory, selector, options?) traverse resolved
+          call, construction, and JSX edges in reverse or forward breadth-first order with an optional
+          <code>{ maxDepth }</code> limit. workspaceEntries(directory, inventory) reads <code>package.json</code>
+          <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and returns manifest origins.
+          nextRouteEntries(inventory) returns route files and handler IDs. nextAppEntries(inventory) returns Next.js App
+          Router convention files and directly resolved callable framework export IDs. changeImpact(directory, base,
+          inventory) queries Git against the current matching scan and returns the structured change report.
+          diffInventories(before, after) compares two snapshots structurally without rescanning. Pass the packageEntries
+          result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest path, including
+          the selected file or invocation root and target, or null for an unreached ID. Select the ID with usages. Each
+          non-root node carries the edge kind and source location. summary, usageText, callGraphText, cyclesText,
+          cyclesMarkdown, boundariesText, boundariesMarkdown, depsText, depsMarkdown, diffText, markdown,
+          changeImpactMarkdown(report, inventory), diffMarkdown(diff), moduleGraphMermaid, moduleGraphDot,
+          callGraphMermaid, callGraphDot, reachabilityMermaid, reachabilityDot, inventorySarif, cyclesSarif,
+          boundariesSarif, and depsSarif render display text, diagrams, and SARIF 2.1.0 logs.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>
@@ -831,7 +833,8 @@
           Scanning reads source and configuration without executing modules, tests, or configuration scripts. Parse
           errors, unresolved imports or calls, computed module paths, accessors, and mutable function bindings can
           produce diagnostics. Implicit getter and setter dispatch, reflection, and framework conventions can hide
-          usages. The adapter uses Microsoft’s TypeScript 6 compatibility package with compiler engine 6.0.3.
+          usages. The adapter uses Microsoft’s native TypeScript 7 compiler (7.1.2) via its modular synchronous
+          programmatic API.
         </p>
         <p>
           Reachability follows direct calls, construction, JSX elements, static imports and re-exports, and literal

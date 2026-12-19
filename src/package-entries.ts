@@ -1,8 +1,8 @@
-import ts from 'typescript';
+import { JsxEmit } from 'typescript/sync';
 import type { Inventory } from './model.ts';
 import { loadProjects } from './projects.ts';
 import type { Project } from './projects.ts';
-import { discover, portablePath } from './discovery.ts';
+import { discover, normalizePath, portablePath } from './discovery.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, posix } from 'node:path';
 import picomatch from 'picomatch/posix.js';
@@ -360,6 +360,59 @@ function collectReferencedImports(
   }
 }
 
+function commonSourceRoot(project: Project): string {
+  if (project.options.rootDir) return normalizePath(project.options.rootDir);
+  if (project.options.composite && project.path) return posix.dirname(normalizePath(project.path));
+  const dirs = [...project.files]
+    .filter((file) => !/\.d\.[cm]?ts$/i.test(file))
+    .map((file) => posix.dirname(normalizePath(file)));
+  if (!dirs.length) return project.path ? posix.dirname(normalizePath(project.path)) : '';
+  const caseInsensitive = process.platform === 'win32';
+  const parts = dirs.map((dir) => dir.split('/'));
+  const first = parts[0]!;
+  let commonLen = first.length;
+  for (let i = 1; i < parts.length; i++) {
+    const cur = parts[i]!;
+    const limit = Math.min(commonLen, cur.length);
+    let j = 0;
+    while (j < limit) {
+      const a = caseInsensitive ? first[j]!.toLowerCase() : first[j]!;
+      const b = caseInsensitive ? cur[j]!.toLowerCase() : cur[j]!;
+      if (a !== b) break;
+      j++;
+    }
+    commonLen = j;
+  }
+  const joined = first.slice(0, commonLen).join('/');
+  return joined || (first[0] === '' ? '/' : '');
+}
+
+function outputFileNamesForSource(project: Project, input: string, sourceRoot: string): string[] {
+  if (/\.d\.[cm]?ts$/i.test(input)) return [];
+  const options = project.options;
+  const ext = posix.extname(input).toLowerCase();
+  let outExt: string | null = null;
+  if (ext === '.mts') outExt = '.mjs';
+  else if (ext === '.cts') outExt = '.cjs';
+  else if (ext === '.tsx') outExt = options.jsx === JsxEmit.Preserve ? '.jsx' : '.js';
+  else if (ext === '.ts') outExt = '.js';
+  else if (ext === '.jsx') {
+    if (options.allowJs || options.checkJs) outExt = options.jsx === JsxEmit.Preserve ? '.jsx' : '.js';
+  } else if (ext === '.js' || ext === '.mjs' || ext === '.cjs') {
+    if (options.allowJs || options.checkJs) outExt = ext;
+  }
+  if (!outExt) return [];
+  const normalizedInput = normalizePath(input);
+  const replaced = normalizedInput.slice(0, -ext.length) + outExt;
+  if (options.outDir) {
+    const outDir = normalizePath(options.outDir);
+    const rel = sourceRoot ? posix.relative(sourceRoot, replaced) : posix.basename(replaced);
+    return [posix.join(outDir, rel)];
+  }
+  if (replaced === normalizedInput) return [];
+  return [replaced];
+}
+
 function manifestEntries(
   directory: string,
   inventory: Inventory,
@@ -431,11 +484,11 @@ function manifestEntries(
     ? (getProjects?.() ?? loadProjects(directory, inventory.config.entries).ordered)
     : []) {
     if (!project.path || project.options.noEmit || project.options.emitDeclarationOnly) continue;
-    const config = { options: project.options, fileNames: [...project.files], errors: [] };
+    const sourceRoot = commonSourceRoot(project);
     for (const input of project.files) {
       const source = portablePath(directory, input);
       if (!analyzed.has(source)) continue;
-      for (const output of ts.getOutputFileNames(config, input, !ts.sys.useCaseSensitiveFileNames)) {
+      for (const output of outputFileNamesForSource(project, input, sourceRoot)) {
         const path = portablePath(directory, output);
         if (!files.has(path) && !(patterns.length && /\.(?:[cm]?js|jsx)$/.test(path))) continue;
         const candidates = sources.get(path) ?? new Set<string>();

@@ -105,7 +105,7 @@ publishes nothing.
 
 Every dependency in `package.json` is pinned to an exact version, so a version changes only in a pull request. Update
 them after reading their changelogs, with `npm install --save-exact --ignore-scripts`, and run `npm audit`. The runtime
-dependencies are the TypeScript 6 compiler, installed as an npm alias, and picomatch; ask before adding another one.
+dependencies are `typescript` (native TypeScript 7.1) and `picomatch`; ask before adding another one.
 
 When a dependency is added, add it to [THIRD_PARTY.md](THIRD_PARTY.md) with its license.
 

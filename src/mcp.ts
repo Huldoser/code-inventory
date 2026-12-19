@@ -38,6 +38,7 @@ const FINDING_KINDS = new Set<Finding['kind']>(['no-references-found', 'exported
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
+const MAX_CACHED_SESSIONS = 16;
 
 export interface McpServerOptions {
   directory?: string;
@@ -51,8 +52,10 @@ export interface McpServerOptions {
 
 export interface McpServer {
   handleMessage(rawLine: string): string | null;
-  /** Release any active filesystem watchers created when `watch` is enabled. */
+  /** Release all active incremental scanners and filesystem watchers. Idempotent. */
   close(): void;
+  /** Dispose the server via `using server = createMcpServer(...)`. */
+  [Symbol.dispose](): void;
 }
 
 interface JsonSchema {
@@ -763,6 +766,10 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
   function close(): void {
     if (closed) return;
     closed = true;
+    for (const session of sessions.values()) {
+      session.scanner.close();
+    }
+    sessions.clear();
     for (const watchers of watchersByDir.values()) {
       for (const watcher of watchers) watcher.close();
     }
@@ -790,18 +797,28 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     const cacheKey = `${targetDir}\0${JSON.stringify(effectiveScanOptions)}`;
     const existing = sessions.get(cacheKey);
     if (existing && !refresh && !existing.dirty) {
+      sessions.delete(cacheKey);
+      sessions.set(cacheKey, existing);
       return { directory: targetDir, config, inventory: existing.inventory };
     }
-    // Evict superseded scan-option sessions for the same directory to prevent stale reverts and memory leaks.
+    // Evict superseded scan-option sessions for the same directory to prevent stale reverts and resource leaks.
     for (const [key, session] of sessions) {
       if (key !== cacheKey && session.directory === targetDir) {
-        session.scanner.reset();
+        session.scanner.close();
         sessions.delete(key);
       }
     }
     const scanner = existing?.scanner ?? createScanner(targetDir, effectiveScanOptions);
     const inventory = scanner.scan({ force: refresh });
+    sessions.delete(cacheKey);
     sessions.set(cacheKey, { directory: targetDir, scanner, inventory, dirty: false });
+    while (sessions.size > MAX_CACHED_SESSIONS) {
+      const oldestKey = sessions.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = sessions.get(oldestKey);
+      oldest?.scanner.close();
+      sessions.delete(oldestKey);
+    }
     return { directory: targetDir, config, inventory };
   }
 
@@ -1228,7 +1245,13 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
     }
   }
 
-  return { handleMessage, close };
+  return {
+    handleMessage,
+    close,
+    [Symbol.dispose](): void {
+      close();
+    },
+  };
 }
 
 /** Attach an MCP server to process.stdin / process.stdout using newline-delimited JSON-RPC 2.0. */

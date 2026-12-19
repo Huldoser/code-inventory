@@ -157,13 +157,14 @@ node dist/cli.js --from inventory.json --callees main</code></pre>
 }</code></pre>
         <p>
           The server backs each resolved directory and scan configuration with an incremental
-          <code>createScanner()</code> session so repeated questions across all 14 read-only tools
-          (<code>scan_summary</code>, <code>list_symbols</code>, <code>symbol_usages</code>, <code>list_findings</code>,
-          <code>callers</code>, <code>callees</code>, <code>reachability</code>, <code>entry_path</code>,
-          <code>change_impact</code>, <code>module_cycles</code>, <code>check_boundaries</code>,
-          <code>dependency_audit</code>, <code>module_graph</code>, and <code>diff_inventories</code>) answer
-          immediately. Pass <code>refresh: true</code> to refresh incrementally after editing files (or start the server
-          with <code>--watch</code> to mark cached snapshots dirty automatically on file edits);
+          <code>createScanner()</code> session (backed by the native TypeScript 7 compiler and released on
+          <code>server.close()</code>) so repeated questions across all 14 read-only tools (<code>scan_summary</code>,
+          <code>list_symbols</code>, <code>symbol_usages</code>, <code>list_findings</code>, <code>callers</code>,
+          <code>callees</code>, <code>reachability</code>, <code>entry_path</code>, <code>change_impact</code>,
+          <code>module_cycles</code>, <code>check_boundaries</code>, <code>dependency_audit</code>,
+          <code>module_graph</code>, and <code>diff_inventories</code>) answer immediately. Pass
+          <code>refresh: true</code> to refresh incrementally after editing files (or start the server with
+          <code>--watch</code> to mark cached snapshots dirty automatically on file edits);
           <code>change_impact</code> refreshes automatically by default. See the
           <a href="reference.html#mcp">MCP server reference</a> for options and tool schemas.
         </p>

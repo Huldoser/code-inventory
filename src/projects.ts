@@ -1,7 +1,19 @@
-import ts from 'typescript';
-import { existsSync, readFileSync } from 'node:fs';
+import {
+  API,
+  DiagnosticCategory,
+  JsxEmit,
+  ModuleKind,
+  ModuleResolutionKind,
+  ScriptTarget,
+  type CompilerOptions,
+  type Diagnostic as TSDiagnostic,
+  type ProjectReference,
+} from 'typescript/sync';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, posix, resolve } from 'node:path';
 import picomatch from 'picomatch/posix.js';
+import { parseJsonc } from './deps.ts';
 import { compare, discover, hashFile, normalizePath, portablePath, scopeOf } from './discovery.ts';
 import { globMatcher } from './globs.ts';
 import type { Scope } from './model.ts';
@@ -17,8 +29,8 @@ export interface ScanOptions {
 export interface Project {
   path: string | null;
   files: Set<string>;
-  options: ts.CompilerOptions;
-  references: readonly ts.ProjectReference[];
+  options: CompilerOptions;
+  references: readonly ProjectReference[];
 }
 
 export function fileRules(options: ScanOptions) {
@@ -106,8 +118,93 @@ function discoverWorkspaceConfigs(root: string): string[] {
   return configs;
 }
 
+function resolveProjectReferencePath(reference: ProjectReference): string {
+  const candidate = reference.path;
+  if (existsSync(candidate)) {
+    try {
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      // Fall through to extension check.
+    }
+  }
+  return candidate.endsWith('.json') ? candidate : resolve(candidate, 'tsconfig.json');
+}
+
+function resolveExtendedConfigPath(fromConfig: string, spec: string): string | null {
+  if (!spec) return null;
+  if (spec.startsWith('.') || spec.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(spec)) {
+    const base = resolve(dirname(fromConfig), spec);
+    if (existsSync(base)) {
+      try {
+        const stat = statSync(base);
+        if (stat.isFile()) return base;
+        if (stat.isDirectory()) {
+          const nested = resolve(base, 'tsconfig.json');
+          if (existsSync(nested)) return nested;
+        }
+      } catch {
+        // Ignore stat failures.
+      }
+    }
+    const withJson = base.endsWith('.json') ? base : `${base}.json`;
+    if (existsSync(withJson)) {
+      try {
+        if (statSync(withJson).isFile()) return withJson;
+      } catch {
+        // Ignore stat failures.
+      }
+    }
+    return null;
+  }
+  try {
+    const req = createRequire(fromConfig);
+    for (const candidate of [spec, `${spec}.json`, `${spec}/tsconfig.json`]) {
+      try {
+        const resolved = req.resolve(candidate);
+        if (existsSync(resolved) && statSync(resolved).isFile()) return resolved;
+      } catch {
+        // Try next candidate.
+      }
+    }
+  } catch {
+    // Ignore unresolvable external extends.
+  }
+  return null;
+}
+
+function collectConfigInputs(configPath: string, inputs: Map<string, string>, visited = new Set<string>()): void {
+  const normalized = normalizePath(configPath);
+  if (visited.has(normalized) || !existsSync(configPath)) return;
+  visited.add(normalized);
+  if (!inputs.has(normalized)) {
+    try {
+      inputs.set(normalized, hashFile(configPath));
+    } catch {
+      return;
+    }
+  }
+  let parsed: unknown;
+  try {
+    parsed = parseJsonc(readFileSync(configPath, 'utf8'));
+  } catch {
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || !('extends' in parsed)) return;
+  const rawExtends = (parsed as { extends?: unknown }).extends;
+  const extendsList =
+    typeof rawExtends === 'string'
+      ? [rawExtends]
+      : Array.isArray(rawExtends)
+        ? rawExtends.filter((item): item is string => typeof item === 'string')
+        : [];
+  for (const spec of extendsList) {
+    const resolved = resolveExtendedConfigPath(configPath, spec);
+    if (resolved) collectConfigInputs(resolved, inputs, visited);
+  }
+}
+
 /** Read selected configurations and follow their project references without building them. */
-export function loadProjects(root: string, requested: readonly string[] = []) {
+export function loadProjects(root: string, requested: readonly string[] = [], sharedApi?: API) {
   const rootConfig = requested.length
     ? undefined
     : ['tsconfig.json', 'jsconfig.json'].map((path) => normalizePath(resolve(root, path))).find(existsSync);
@@ -116,44 +213,70 @@ export function loadProjects(root: string, requested: readonly string[] = []) {
   );
   const projects = new Map<string, Project>();
   const inputs = new Map<string, string>();
-  const diagnostics: ts.Diagnostic[] = [];
+  const diagnostics: TSDiagnostic[] = [];
+
+  for (const entry of [...entrySet].sort(compare)) {
+    if (!existsSync(entry)) throw new Error('Project configuration does not exist: ' + portablePath(root, entry));
+  }
+
+  let ownedApi: API | undefined;
+  const getApi = (): API => sharedApi ?? (ownedApi ??= new API());
 
   function load(rawPath: string): void {
     const path = normalizePath(rawPath);
     if (projects.has(path)) return;
-    const parsed = ts.getParsedCommandLineOfConfigFile(path, undefined, {
-      ...ts.sys,
-      readFile(file) {
-        const content = ts.sys.readFile(file);
-        const normalized = normalizePath(file);
-        if (content !== undefined && !inputs.has(normalized)) inputs.set(normalized, hashFile(file));
-        return content;
-      },
-      onUnRecoverableConfigFileDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
-    });
+    if (!existsSync(path)) {
+      projects.set(path, { path, files: new Set(), options: {}, references: [] });
+      diagnostics.push({
+        code: 5083,
+        category: DiagnosticCategory.Error,
+        pos: 0,
+        end: 0,
+        text: `Cannot read file '${path}'.`,
+      });
+      return;
+    }
+    collectConfigInputs(path, inputs);
+    let parsed;
+    try {
+      parsed = getApi().parseConfigFile(path);
+    } catch (error) {
+      projects.set(path, { path, files: new Set(), options: {}, references: [] });
+      diagnostics.push({
+        code: 5083,
+        category: DiagnosticCategory.Error,
+        pos: 0,
+        end: 0,
+        text: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
     const project: Project = {
       path,
-      files: new Set((parsed?.fileNames ?? []).map(normalizePath)),
-      options: parsed?.options ?? {},
-      references: parsed?.projectReferences ?? [],
+      files: new Set(parsed.fileNames.map(normalizePath)),
+      options: parsed.options,
+      references: parsed.projectReferences ?? [],
     };
     projects.set(path, project);
-    diagnostics.push(...(parsed?.errors ?? []));
-    for (const reference of project.references) load(ts.resolveProjectReferencePath(reference));
+    diagnostics.push(...parsed.errors);
+    for (const reference of project.references) load(resolveProjectReferencePath(reference));
   }
 
-  for (const entry of [...entrySet].sort(compare)) {
-    if (!existsSync(entry)) throw new Error('Project configuration does not exist: ' + portablePath(root, entry));
-    load(entry);
-  }
-  if (!requested.length) {
-    const rootHasReferences = rootConfig ? (projects.get(rootConfig)?.references.length ?? 0) > 0 : false;
-    if (!rootHasReferences) {
-      for (const config of discoverWorkspaceConfigs(root).sort(compare)) {
-        entrySet.add(config);
-        load(config);
+  try {
+    for (const entry of [...entrySet].sort(compare)) {
+      load(entry);
+    }
+    if (!requested.length) {
+      const rootHasReferences = rootConfig ? (projects.get(rootConfig)?.references.length ?? 0) > 0 : false;
+      if (!rootHasReferences) {
+        for (const config of discoverWorkspaceConfigs(root).sort(compare)) {
+          entrySet.add(config);
+          load(config);
+        }
       }
     }
+  } finally {
+    ownedApi?.close();
   }
   const entries = [...entrySet].sort(compare);
   const ordered = [...projects.values()].sort((a, b) => compare(a.path!, b.path!));
@@ -163,10 +286,10 @@ export function loadProjects(root: string, requested: readonly string[] = []) {
       files: new Set(),
       references: [],
       options: {
-        target: ts.ScriptTarget.ESNext,
-        module: ts.ModuleKind.NodeNext,
-        moduleResolution: ts.ModuleResolutionKind.NodeNext,
-        jsx: ts.JsxEmit.Preserve,
+        target: ScriptTarget.ESNext,
+        module: ModuleKind.NodeNext,
+        moduleResolution: ModuleResolutionKind.NodeNext,
+        jsx: JsxEmit.Preserve,
       },
     });
   }

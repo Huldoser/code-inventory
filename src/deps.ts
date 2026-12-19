@@ -2,7 +2,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { posix, resolve } from 'node:path';
 import picomatch from 'picomatch/posix.js';
-import ts from 'typescript';
+import { LanguageVariant, SyntaxKind } from 'typescript/ast';
+import { createScanner as createAstScanner } from 'typescript/ast/scanner';
 import type { BaselineSummary } from './baseline.ts';
 import { compare, discover, portablePath } from './discovery.ts';
 import type { Inventory, Location, Scope } from './model.ts';
@@ -95,6 +96,157 @@ const JS_CONFIG_PATTERN =
   /^(?:eslint|vitest|vite|prettier|postcss|tailwind|next|astro|svelte|react-router|jest|playwright|babel|rollup|tsup|webpack|tsdown)\.config\.[cm]?[jt]s$/;
 
 const SCRIPT_WRAPPERS = new Set(['npx', 'pnpx', 'bunx', 'cross-env', 'env', 'exec']);
+
+/** Parse a JSONC file (comments and trailing commas) using the TypeScript lexer. */
+export function parseJsonc(text: string): unknown {
+  const scanner = createAstScanner(true, LanguageVariant.Standard, text);
+  const tokens: { kind: SyntaxKind; text: string }[] = [];
+  for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
+    tokens.push({ kind, text: scanner.getTokenText() });
+  }
+  if (!tokens.length) return undefined;
+  let json = '';
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    const next = tokens[i + 1];
+    if (
+      token.kind === SyntaxKind.CommaToken &&
+      (next?.kind === SyntaxKind.CloseBraceToken || next?.kind === SyntaxKind.CloseBracketToken)
+    ) {
+      continue;
+    }
+    json += token.text;
+  }
+  return JSON.parse(json);
+}
+
+function isStaticStringToken(kind: SyntaxKind): boolean {
+  return kind === SyntaxKind.StringLiteral || kind === SyntaxKind.NoSubstitutionTemplateLiteral;
+}
+
+/** Extract static import, export-from, dynamic import(), and require() literal specifiers using the TS lexer. */
+function extractStaticSpecifiers(sourceText: string): string[] {
+  const scanner = createAstScanner(true, LanguageVariant.Standard, sourceText);
+  const specifiers: string[] = [];
+  let prevToken = SyntaxKind.Unknown;
+
+  for (let token = scanner.scan(); token !== SyntaxKind.EndOfFile; prevToken = token, token = scanner.scan()) {
+    if (token === SyntaxKind.ImportKeyword && prevToken !== SyntaxKind.DotToken) {
+      const next = scanner.scan();
+      if (isStaticStringToken(next)) {
+        specifiers.push(scanner.getTokenValue());
+        token = next;
+        continue;
+      }
+      if (next === SyntaxKind.OpenParenToken) {
+        const arg = scanner.scan();
+        if (isStaticStringToken(arg)) {
+          const val = scanner.getTokenValue();
+          const close = scanner.scan();
+          if (close === SyntaxKind.CloseParenToken || close === SyntaxKind.CommaToken) {
+            specifiers.push(val);
+          }
+          token = close;
+          continue;
+        }
+        token = arg;
+        continue;
+      }
+      if (next === SyntaxKind.DotToken) {
+        token = next;
+        continue;
+      }
+      // Static import declaration: advance until `from '...'` or `= require('...')` or statement boundary.
+      let cur: SyntaxKind = next;
+      while (cur !== SyntaxKind.EndOfFile && cur !== SyntaxKind.SemicolonToken) {
+        if (cur === SyntaxKind.OpenBraceToken) {
+          cur = scanner.scan();
+          while (cur !== SyntaxKind.EndOfFile && cur !== SyntaxKind.CloseBraceToken) cur = scanner.scan();
+          if (cur === SyntaxKind.CloseBraceToken) cur = scanner.scan();
+          continue;
+        }
+        if (cur === SyntaxKind.FromKeyword) {
+          const lit = scanner.scan();
+          if (isStaticStringToken(lit)) specifiers.push(scanner.getTokenValue());
+          cur = lit;
+          break;
+        }
+        if (cur === SyntaxKind.EqualsToken) {
+          const req = scanner.scan();
+          if (
+            req === SyntaxKind.RequireKeyword ||
+            (req === SyntaxKind.Identifier && scanner.getTokenText() === 'require')
+          ) {
+            if (scanner.scan() === SyntaxKind.OpenParenToken) {
+              const lit = scanner.scan();
+              if (isStaticStringToken(lit)) specifiers.push(scanner.getTokenValue());
+              cur = lit;
+            }
+          }
+          break;
+        }
+        cur = scanner.scan();
+      }
+      token = cur;
+      continue;
+    }
+
+    if (token === SyntaxKind.ExportKeyword && prevToken !== SyntaxKind.DotToken) {
+      let next = scanner.scan();
+      if (next === SyntaxKind.TypeKeyword) next = scanner.scan();
+      if (next === SyntaxKind.AsteriskToken) {
+        let cur = scanner.scan();
+        if (cur === SyntaxKind.AsKeyword) {
+          scanner.scan();
+          cur = scanner.scan();
+        }
+        if (cur === SyntaxKind.FromKeyword) {
+          const lit = scanner.scan();
+          if (isStaticStringToken(lit)) specifiers.push(scanner.getTokenValue());
+          cur = lit;
+        }
+        token = cur;
+        continue;
+      }
+      if (next === SyntaxKind.OpenBraceToken) {
+        let cur = scanner.scan();
+        while (cur !== SyntaxKind.EndOfFile && cur !== SyntaxKind.CloseBraceToken) cur = scanner.scan();
+        if (cur === SyntaxKind.CloseBraceToken) {
+          const after = scanner.scan();
+          if (after === SyntaxKind.FromKeyword) {
+            const lit = scanner.scan();
+            if (isStaticStringToken(lit)) specifiers.push(scanner.getTokenValue());
+            token = lit;
+            continue;
+          }
+          token = after;
+          continue;
+        }
+        token = cur;
+        continue;
+      }
+      token = next;
+      continue;
+    }
+
+    if (
+      prevToken !== SyntaxKind.DotToken &&
+      (token === SyntaxKind.RequireKeyword || (token === SyntaxKind.Identifier && scanner.getTokenText() === 'require'))
+    ) {
+      const matched = scanner.lookAhead(() => {
+        if (scanner.scan() !== SyntaxKind.OpenParenToken) return null;
+        const arg = scanner.scan();
+        if (!isStaticStringToken(arg)) return null;
+        const value = scanner.getTokenValue();
+        if (scanner.scan() !== SyntaxKind.CloseParenToken) return null;
+        return value;
+      });
+      if (matched !== null) specifiers.push(matched);
+    }
+  }
+
+  return specifiers;
+}
 
 interface ParsedManifest {
   manifest: string;
@@ -546,9 +698,8 @@ function collectScriptAndConfigEvidence(
     const relPath = `${relPrefix}${name}`;
     if (JS_CONFIG_PATTERN.test(name)) {
       try {
-        const info = ts.preProcessFile(readFileSync(fullPath, 'utf8'), true, true);
-        for (const imported of info.importedFiles) {
-          const { name: pkgName } = packageNameOf(imported.fileName);
+        for (const specifier of extractStaticSpecifiers(readFileSync(fullPath, 'utf8'))) {
+          const { name: pkgName } = packageNameOf(specifier);
           if (pkgName && declared.has(pkgName)) addEvidence(evidence, pkgName, relPath);
         }
       } catch {
@@ -558,8 +709,8 @@ function collectScriptAndConfigEvidence(
     }
     if (/^(?:ts|js)config(?:\.[^.]+)?\.json$/.test(name)) {
       try {
-        const parsed = ts.readConfigFile(fullPath, (p) => readFileSync(p, 'utf8'));
-        const cfg = parsed.config as { extends?: unknown; compilerOptions?: { types?: unknown } } | undefined;
+        const cfg = parseJsonc(readFileSync(fullPath, 'utf8')) as
+          { extends?: unknown; compilerOptions?: { types?: unknown } } | undefined;
         if (!cfg || typeof cfg !== 'object') continue;
         const exts = typeof cfg.extends === 'string' ? [cfg.extends] : Array.isArray(cfg.extends) ? cfg.extends : [];
         for (const ext of exts) {
