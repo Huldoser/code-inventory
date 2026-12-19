@@ -1,5 +1,19 @@
 # code-inventory
 
+## 0.10.0
+
+### Minor Changes
+
+- [#67](https://github.com/Huldoser/code-inventory/pull/67) [`4594561`](https://github.com/Huldoser/code-inventory/commit/4594561c28ab84041190386ae844f5c5f6b4d4ce) - Add a static, zero-execution `code-inventory init [directory] [--output <file>] [--stdout]` CLI subcommand and exported `scaffoldConfig()` library function that inspect project manifests and files to generate a deterministic, schema-valid `code-inventory.json` without overwriting existing files.
+
+- [#68](https://github.com/Huldoser/code-inventory/pull/68) [`55a0955`](https://github.com/Huldoser/code-inventory/commit/55a0955c33ab88f2edc51d4a4f3f01d763a83c47) - Add zero-execution Single File Component (`<script>` and `.astro` frontmatter) analysis for `.vue`, `.svelte`, and `.astro` files with exact source coordinates, cross-file module and `tsconfig` path resolution, incremental `createScanner()` support, direct SFC package/workspace entries, a new `vue` framework preset (detected by `code-inventory init` / `scaffoldConfig()`), and extended `sveltekit` and `astro` presets.
+
+- [#66](https://github.com/Huldoser/code-inventory/pull/66) [`4fcff46`](https://github.com/Huldoser/code-inventory/commit/4fcff468b6d88b2cbe807c05e041022dfd8043a7) - Migrate the compiler engine from `@typescript/typescript6@6.0.2` to native TypeScript 7.1 (`typescript@7.1.2`) using the modular synchronous programmatic API (`typescript/sync`, `typescript/ast`, `typescript/ast/is`, `typescript/ast/scanner`) with batched IPC queries, and add explicit `close()` and `Symbol.dispose` lifecycle methods to `Scanner` and `McpServer`.
+
+### Patch Changes
+
+- [#64](https://github.com/Huldoser/code-inventory/pull/64) [`5a5df62`](https://github.com/Huldoser/code-inventory/commit/5a5df6220f067e5b1517665d4f4ec9462d18e10a) - Suppress TypeScript debug and trace compiler options (`traceResolution`, `listFiles`, `listEmittedFiles`, `diagnostics`, `extendedDiagnostics`, and `explainFiles`) during scanning so CLI output stays clean, add an unambiguous bundler-convention source fallback for `packageEntries()` and `workspaceEntries()`, and keep `workspaceEntries()` resilient when individual workspace manifests reference non-JS/TS assets or unmapped compiled targets.
+
 ## 0.9.0
 
 ### Minor Changes
