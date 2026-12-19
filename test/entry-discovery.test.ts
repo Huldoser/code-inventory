@@ -418,3 +418,173 @@ it('reports module and imports origins in workspaceEntries respecting nearest pa
     { file: 'packages/a/shared-node.ts', manifest: 'packages/a/package.json', field: 'imports[#shared]' },
   ]);
 });
+
+it('falls back to unambiguous bundler source conventions in packageEntries when tsconfig has noEmit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'package-bundler-fallback-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const files: Record<string, string> = {
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: {
+        noEmit: true,
+        target: 'ES2022',
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        jsx: 'react',
+      },
+      include: ['src', 'root-entry.ts'],
+    }),
+    'package.json': JSON.stringify({
+      name: 'bundled-pkg',
+      exports: {
+        '.': {
+          types: './dist/index.d.ts',
+          import: './dist/index.mjs',
+          require: './dist/index.cjs',
+        },
+        './cli': './build/cli.cjs',
+        './ui': './lib/sub/widget.js',
+        './feature': './out/esm/feature.mjs',
+        './root': './root-entry.js',
+        './plugins/*': './dist/plugins/*.mjs',
+        './styles.css': './dist/styles.css',
+      },
+    }),
+    'root-entry.ts': 'export function fromRoot() { return 0; }\n',
+    'src/index.ts': 'export function main() { return 1; }\n',
+    'src/cli.ts': 'export function runCli() { return 2; }\n',
+    'src/sub/widget.tsx': 'export function Widget() { return null; }\n',
+    'src/feature.ts': 'export function feature() { return 3; }\n',
+    'src/plugins/alpha.ts': 'export function alpha() { return 4; }\n',
+    'src/plugins/beta.mts': 'export function beta() { return 5; }\n',
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+
+  const inventory = scan(root);
+  expect(packageEntries(root, inventory)).toEqual([
+    'root-entry.ts',
+    'src/cli.ts',
+    'src/feature.ts',
+    'src/index.ts',
+    'src/plugins/alpha.ts',
+    'src/plugins/beta.mts',
+    'src/sub/widget.tsx',
+  ]);
+
+  // Ambiguous fallback matches (both .ts and .mts analyzed) still throw in packageEntries.
+  writeFileSync(join(root, 'src/dup.ts'), 'export const a = 1;\n');
+  writeFileSync(join(root, 'src/dup.mts'), 'export const b = 2;\n');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'ambiguous-pkg', main: './dist/dup.js' }));
+  const ambiguousInventory = scan(root);
+  expect(
+    ambiguousInventory.files.filter((file) => file.status === 'analyzed' && file.path.startsWith('src/dup.')),
+  ).toHaveLength(2);
+  expect(() => packageEntries(root, ambiguousInventory)).toThrow(
+    'Cannot map package entry to one analyzed source: dist/dup.js',
+  );
+
+  // Unmapped compiled targets still throw in packageEntries.
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'unmapped-pkg', main: './dist/missing.js' }));
+  expect(() => packageEntries(root, ambiguousInventory)).toThrow(
+    'Cannot map package entry to one analyzed source: dist/missing.js',
+  );
+});
+
+it('keeps workspaceEntries resilient across bundled packages, non-code assets, and unmapped members', () => {
+  const root = mkdtempSync(join(tmpdir(), 'workspace-bundler-resilient-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const files: Record<string, string> = {
+    'package.json': JSON.stringify({ private: true, workspaces: ['packages/*'] }),
+    'packages/bundled/package.json': JSON.stringify({
+      name: '@mono/bundled',
+      exports: {
+        '.': {
+          types: './dist/index.d.ts',
+          import: './dist/index.mjs',
+          require: './dist/index.cjs',
+        },
+        './styles.css': './dist/styles.css',
+        './package.json': './package.json',
+      },
+      bin: { bundled: './dist/bin.mjs' },
+    }),
+    'packages/bundled/tsconfig.json': JSON.stringify({
+      compilerOptions: { noEmit: true, target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext' },
+      include: ['src'],
+    }),
+    'packages/bundled/src/index.ts': 'export function bundledMain() { return 1; }\n',
+    'packages/bundled/src/bin.ts': 'export function bundledBin() { return 2; }\n',
+    'packages/assets/package.json': JSON.stringify({
+      name: '@mono/assets',
+      exports: {
+        './theme.css': './theme.css',
+        './App.vue': './src/App.vue',
+        './Page.astro': './src/Page.astro',
+        './Widget.svelte': './src/Widget.svelte',
+        './types': './dist/index.d.ts',
+        './meta': './meta.json',
+      },
+    }),
+    'packages/unmapped/package.json': JSON.stringify({
+      name: '@mono/unmapped',
+      exports: {
+        '.': './dist/generated-only.js',
+        './sub/*': './dist/sub/*.js',
+      },
+    }),
+    'packages/ambiguous/package.json': JSON.stringify({
+      name: '@mono/ambiguous',
+      main: './dist/entry.js',
+    }),
+    'packages/ambiguous/tsconfig.json': JSON.stringify({
+      compilerOptions: { noEmit: true, target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext' },
+      include: ['src'],
+    }),
+    'packages/ambiguous/src/entry.ts': 'export const one = 1;\n',
+    'packages/ambiguous/src/entry.mts': 'export const two = 2;\n',
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+
+  const inventory = scan(root);
+  const origins = workspaceEntries(root, inventory).sort(
+    (a, b) => a.file.localeCompare(b.file) || a.field.localeCompare(b.field),
+  );
+  expect(origins).toEqual([
+    { file: 'packages/bundled/src/bin.ts', manifest: 'packages/bundled/package.json', field: 'bin.bundled' },
+    { file: 'packages/bundled/src/index.ts', manifest: 'packages/bundled/package.json', field: 'exports[.]' },
+  ]);
+
+  const result = spawnSync(
+    process.execPath,
+    [resolve(import.meta.dirname, '../dist/cli.js'), root, '--workspace-entries', '--format', 'json'],
+    { encoding: 'utf8' },
+  );
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe('');
+  expect(JSON.parse(result.stdout).entries).toEqual(['packages/bundled/src/bin.ts', 'packages/bundled/src/index.ts']);
+
+  // When zero entries resolve across all workspaces, workspaceEntries still throws.
+  const emptyRoot = mkdtempSync(join(tmpdir(), 'workspace-zero-entries-'));
+  onTestFinished(() => rmSync(emptyRoot, { recursive: true, force: true }));
+  mkdirSync(join(emptyRoot, 'packages/assets'), { recursive: true });
+  mkdirSync(join(emptyRoot, 'packages/unmapped'), { recursive: true });
+  writeFileSync(join(emptyRoot, 'package.json'), JSON.stringify({ private: true, workspaces: ['packages/*'] }));
+  writeFileSync(
+    join(emptyRoot, 'packages/assets/package.json'),
+    JSON.stringify({ name: '@mono/assets', exports: { './style.css': './style.css' } }),
+  );
+  writeFileSync(
+    join(emptyRoot, 'packages/unmapped/package.json'),
+    JSON.stringify({ name: '@mono/unmapped', main: './dist/absent.js' }),
+  );
+  writeFileSync(join(emptyRoot, 'packages/unmapped/other.ts'), 'export const x = 1;\n');
+  const emptyInventory = scan(emptyRoot);
+  expect(() => workspaceEntries(emptyRoot, emptyInventory)).toThrow(
+    'No explicit runtime entries found in the selected workspaces.',
+  );
+});

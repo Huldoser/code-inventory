@@ -351,13 +351,19 @@ function analyze(
     (path) => eligible.has(path) || /\.d\.[cm]?ts$/.test(path),
   );
   if (!rootNames.length) return;
-  const options = {
+  const options: ts.CompilerOptions = {
     ...project.options,
     noEmit: true,
     allowJs: true,
     checkJs: false,
     skipLibCheck: true,
     types: project.options.types ?? [],
+    traceResolution: false,
+    listFiles: false,
+    listEmittedFiles: false,
+    diagnostics: false,
+    extendedDiagnostics: false,
+    explainFiles: false,
   };
   const baseHost = ts.createCompilerHost(options);
   const getSourceFile: ts.CompilerHost['getSourceFile'] = state
