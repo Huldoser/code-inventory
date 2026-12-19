@@ -1,7 +1,7 @@
 import { Ajv } from 'ajv';
 import { describe, it, expect, onTestFinished } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { entryPath, reachability, scan, usages } from '../src/index.ts';
@@ -351,5 +351,40 @@ describe('CLI', () => {
     const parsedExact = JSON.parse(pathExact.stdout);
     expect(validate(parsedExact), JSON.stringify(validate.errors)).toBe(true);
     expect(parsedExact.target.id).toBe(exactSame.id);
+  });
+
+  it('suppresses TypeScript debug and trace compiler options so CLI JSON output stays clean', () => {
+    const dir = makeTempDir('trace-resolution-');
+    mkdirSync(join(dir, 'src'), { recursive: true });
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          traceResolution: true,
+          listFiles: true,
+          listEmittedFiles: true,
+          diagnostics: true,
+          extendedDiagnostics: true,
+          explainFiles: true,
+        },
+        include: ['src'],
+      }),
+    );
+    writeFileSync(join(dir, 'src/dep.ts'), 'export function helper() { return 1; }\n');
+    writeFileSync(
+      join(dir, 'src/index.ts'),
+      "import { helper } from './dep.js';\nexport function main() { return helper(); }\n",
+    );
+
+    const result = run(dir, '--format', 'json');
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).not.toContain('Resolving module');
+    const parsed = JSON.parse(result.stdout);
+    expect(validate(parsed), JSON.stringify(validate.errors)).toBe(true);
+    expect(parsed).toEqual(scan(dir));
   });
 });

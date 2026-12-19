@@ -218,8 +218,13 @@
             <code>pnpm-workspace.yaml</code> (with <code>package.json</code> taking precedence when both define
             workspaces), selecting member folders as npm does: <code>*</code> and <code>**</code> skip dot folders
             unless a pattern names them, and a pattern starting with <code>!</code> excludes the folders it matches.
-            Each entry origin lists the manifest, field and analyzed file. Use --project for any required compiler
-            output mapping.
+            Each entry origin lists the manifest, field and analyzed file. Compiled targets use TypeScript output
+            mappings first and fall back to an unambiguous bundler-convention analyzed source file (for example
+            <code>dist/</code>, <code>build/</code>, <code>lib/</code>, or <code>out/</code> targets mapping to a unique
+            analyzed file under <code>src/</code>). Non-JS/TS assets (such as <code>.css</code>, <code>.json</code>,
+            <code>.astro</code>, <code>.vue</code>, <code>.svelte</code>, and declaration files) and targets in
+            individual members that still cannot be mapped are skipped as long as at least one workspace entry resolves.
+            Use --project when an explicit emitting compiler config is needed.
           </dd>
           <dt><code>--next-routes</code></dt>
           <dd>
@@ -264,15 +269,19 @@
             <code>module</code> when <code>exports</code> is absent), <code>bin</code> targets, and local runtime
             targets resolved from referenced <code>#imports</code> subpath imports in <code>package.json</code>. All
             runtime conditions and array alternatives contribute roots, while external bare package specifiers in
-            <code>imports</code>, type-only branches, declaration files, and JSON targets are skipped. Unreferenced
-            <code>#imports</code> entries are not treated as public roots. Combine with --entry for framework or
-            implicit roots. For compiled packages select the emitting --project so the compiler can map outputs to
-            analyzed inputs. Subpath patterns such as <code>"./features/*": "./dist/*.js"</code> expand against analyzed
-            files and their predicted JavaScript outputs. An exact subpath or a more specific pattern takes precedence,
-            including private paths blocked with <code>null</code>. If a target pattern has no matching source or
-            predicted output, select its source explicitly with <code>--entry</code>. By default, external invocations
-            of exported declarations are outside this trace; add <code>--entry-exports</code> to include callable
-            exports from the selected entry files.
+            <code>imports</code>, type-only branches, declaration files, and non-JS/TS assets (such as
+            <code>.json</code>, <code>.css</code>, <code>.astro</code>, <code>.vue</code>, and <code>.svelte</code>) are
+            skipped. Unreferenced <code>#imports</code> entries are not treated as public roots. Combine with --entry
+            for framework or implicit roots. For compiled packages select the emitting --project so the compiler can map
+            outputs to analyzed inputs; when no compiler output mapping exists (such as with bundlers or
+            <code>noEmit: true</code>), compiled targets under <code>dist/</code>, <code>build/</code>,
+            <code>lib/</code>, <code>out/</code>, or the package root fall back to a unique matching analyzed source
+            file (or fail if none or multiple match). Subpath patterns such as
+            <code>"./features/*": "./dist/*.js"</code> expand against analyzed files and their predicted JavaScript
+            outputs. An exact subpath or a more specific pattern takes precedence, including private paths blocked with
+            <code>null</code>. If a target pattern has no matching source or predicted output, select its source
+            explicitly with <code>--entry</code>. By default, external invocations of exported declarations are outside
+            this trace; add <code>--entry-exports</code> to include callable exports from the selected entry files.
           </dd>
           <dt><code>--entry-exports</code></dt>
           <dd>
