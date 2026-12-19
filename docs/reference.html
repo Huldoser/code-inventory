@@ -42,7 +42,9 @@
         <h1>Reference</h1>
         <p class="intro">Look up command options, file selection rules, and the evidence behind each result.</p>
         <h2 id="cli">CLI options</h2>
-        <pre><code>node dist/cli.js [directory] [options]</code></pre>
+        <pre><code>node dist/cli.js [directory] [options]
+node dist/cli.js init [directory] [--output new-file] [--stdout]
+node dist/cli.js mcp [directory] [options]</code></pre>
         <p>
           The directory defaults to the current working directory. Quote globs so the scanner receives the pattern
           directly. Globs match slash-separated paths relative to the scan root, case-sensitively on every platform.
@@ -371,6 +373,37 @@
           remain independent of the current working directory. Paths and globs inside the config file are relative to
           the scan root, matching the corresponding CLI options.
         </p>
+        <h3>Scaffolding with <code>code-inventory init</code></h3>
+        <pre><code>code-inventory init [directory] [--output new-file] [--stdout]</code></pre>
+        <p>
+          Statically inspects manifests and project files in <code>[directory]</code> (default <code>.</code>) without
+          executing scripts or project code, and generates a deterministic, schema-valid
+          <code>code-inventory.json</code> pointing <code>$schema</code> at
+          <a href="config-schema.json"><code>https://huldoser.github.io/code-inventory/config-schema.json</code></a
+          >. By default it writes <code>&lt;directory&gt;/code-inventory.json</code> and prints a short summary of each
+          detected setting; pass <code>--output new-file</code> to write elsewhere or <code>--stdout</code> to print the
+          formatted JSON without writing a file (<code>--stdout</code> and <code>--output</code> cannot be combined).
+          Following the CLI no-overwrite rule, <code>init</code> exits with code <code>1</code> if the target file
+          already exists. To scan a directory literally named <code>init</code>, pass a path prefix such as
+          <code>code-inventory ./init</code>.
+        </p>
+        <p>
+          Static detection rules: monorepo workspaces (<code>package.json</code> <code>workspaces</code> or
+          <code>pnpm-workspace.yaml</code>) enable <code>workspaceEntries</code>; otherwise root
+          <code>package.json</code> <code>exports</code>, <code>main</code>, <code>module</code>, or
+          <code>bin</code> fields enable <code>packageEntries</code> (and <code>entryExports</code> when library fields
+          <code>exports</code>, <code>main</code>, or <code>module</code> are present). Framework presets require both a
+          matching manifest dependency and corresponding project files on disk (<code>next</code> + <code>app/</code> or
+          <code>src/app/</code> → <code>next-app</code>; <code>next</code> + <code>pages/</code> or
+          <code>src/pages/</code> → <code>next-pages</code>; <code>react-router</code> or <code>@react-router/*</code> +
+          <code>react-router.config.*</code> or <code>(app|src)/root.*</code> → <code>react-router</code>;
+          <code>@sveltejs/kit</code> + <code>svelte.config.*</code> or <code>src/routes/</code> →
+          <code>sveltekit</code>; <code>astro</code> + <code>astro.config.*</code> → <code>astro</code>;
+          <code>vite</code> + <code>index.html</code> or <code>vite.config.*</code> → <code>vite</code> when no
+          meta-framework already owns the app; and <code>vitest</code> + <code>vitest.config.*</code> or
+          <code>vitest.workspace.*</code> → <code>vitest</code> only when no workspace, package, or app framework
+          entries were detected). Library callers can call <code>scaffoldConfig(rootDirectory)</code> directly.
+        </p>
         <pre><code>{
   "$schema": "./node_modules/code-inventory/docs/config-schema.json",
   "projects": ["tsconfig.build.json"],
@@ -677,36 +710,39 @@
         </p>
         <h2>Consuming the 0.x API</h2>
         <p>
-          The package root exports scan, createScanner, loadConfig, createMcpServer, usages, findings, callers, callees,
-          moduleCycles, checkBoundaries, dependencyAudit, loadBaselineReport, filterBoundariesBaseline,
-          filterCyclesBaseline, filterDepsBaseline, reachability, packageEntries, workspaceEntries, nextRouteEntries,
-          nextAppEntries, frameworkEntries, FRAMEWORK_PRESETS, entryPath, changeImpact, and diffInventories. scan reads
-          a directory synchronously; createScanner(root, options?) returns a reusable incremental scanner
-          (<code>scan(options?)</code>, <code>reset()</code>, <code>close()</code>, and <code>Symbol.dispose</code>)
-          that reuses the native TypeScript 7 compiler process and incremental Snapshot state across edits — call
-          <code>close()</code> or bind with <code>using</code> when finished. loadConfig(directory, explicitPath?) reads
-          and strictly validates a static JSON ProjectConfig from explicitPath (resolved relative to process.cwd()) or
-          auto-discovers code-inventory.json in directory (returning null when absent). createMcpServer(options?) builds
-          an in-process JSON-RPC 2.0 MCP server with handleMessage(rawLine), close(), <code>Symbol.dispose</code>,
-          incremental snapshot caching, and optional <code>watch</code> mode. Pure query functions operate solely on an
-          inventory or reachability report, while <code>packageEntries</code>, <code>workspaceEntries</code>,
-          <code>frameworkEntries</code>, <code>dependencyAudit</code>, <code>changeImpact</code>, and
-          <code>loadBaselineReport</code> also read manifests, HTML/config files, saved reports, or Git history from
-          disk. callers(inventory, selector, options?) and callees(inventory, selector, options?) traverse resolved
-          call, construction, and JSX edges in reverse or forward breadth-first order with an optional
-          <code>{ maxDepth }</code> limit. workspaceEntries(directory, inventory) reads <code>package.json</code>
-          <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and returns manifest origins.
-          nextRouteEntries(inventory) returns route files and handler IDs. nextAppEntries(inventory) returns Next.js App
-          Router convention files and directly resolved callable framework export IDs. changeImpact(directory, base,
-          inventory) queries Git against the current matching scan and returns the structured change report.
-          diffInventories(before, after) compares two snapshots structurally without rescanning. Pass the packageEntries
-          result to reachability. entryPath(report, symbolId) returns the ordered nodes of one shortest path, including
-          the selected file or invocation root and target, or null for an unreached ID. Select the ID with usages. Each
-          non-root node carries the edge kind and source location. summary, usageText, callGraphText, cyclesText,
-          cyclesMarkdown, boundariesText, boundariesMarkdown, depsText, depsMarkdown, diffText, markdown,
-          changeImpactMarkdown(report, inventory), diffMarkdown(diff), moduleGraphMermaid, moduleGraphDot,
-          callGraphMermaid, callGraphDot, reachabilityMermaid, reachabilityDot, inventorySarif, cyclesSarif,
-          boundariesSarif, and depsSarif render display text, diagrams, and SARIF 2.1.0 logs.
+          The package root exports scan, createScanner, loadConfig, scaffoldConfig, createMcpServer, usages, findings,
+          callers, callees, moduleCycles, checkBoundaries, dependencyAudit, loadBaselineReport,
+          filterBoundariesBaseline, filterCyclesBaseline, filterDepsBaseline, reachability, packageEntries,
+          workspaceEntries, nextRouteEntries, nextAppEntries, frameworkEntries, FRAMEWORK_PRESETS, entryPath,
+          changeImpact, and diffInventories. scan reads a directory synchronously; createScanner(root, options?) returns
+          a reusable incremental scanner (<code>scan(options?)</code>, <code>reset()</code>, <code>close()</code>, and
+          <code>Symbol.dispose</code>) that reuses the native TypeScript 7 compiler process and incremental Snapshot
+          state across edits — call <code>close()</code> or bind with <code>using</code> when finished.
+          loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig from
+          explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
+          (returning null when absent). scaffoldConfig(rootDirectory) statically inspects manifests and project files
+          without executing code and returns <code>{ config, reasons }</code> with a deterministic, schema-valid
+          <code>ProjectConfig</code>. createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with
+          handleMessage(rawLine), close(), <code>Symbol.dispose</code>, incremental snapshot caching, and optional
+          <code>watch</code> mode. Pure query functions operate solely on an inventory or reachability report, while
+          <code>packageEntries</code>, <code>workspaceEntries</code>, <code>frameworkEntries</code>,
+          <code>dependencyAudit</code>, <code>changeImpact</code>, and <code>loadBaselineReport</code> also read
+          manifests, HTML/config files, saved reports, or Git history from disk. callers(inventory, selector, options?)
+          and callees(inventory, selector, options?) traverse resolved call, construction, and JSX edges in reverse or
+          forward breadth-first order with an optional <code>{ maxDepth }</code> limit. workspaceEntries(directory,
+          inventory) reads <code>package.json</code> <code>workspaces</code> or <code>pnpm-workspace.yaml</code> and
+          returns manifest origins. nextRouteEntries(inventory) returns route files and handler IDs.
+          nextAppEntries(inventory) returns Next.js App Router convention files and directly resolved callable framework
+          export IDs. changeImpact(directory, base, inventory) queries Git against the current matching scan and returns
+          the structured change report. diffInventories(before, after) compares two snapshots structurally without
+          rescanning. Pass the packageEntries result to reachability. entryPath(report, symbolId) returns the ordered
+          nodes of one shortest path, including the selected file or invocation root and target, or null for an
+          unreached ID. Select the ID with usages. Each non-root node carries the edge kind and source location.
+          summary, usageText, callGraphText, cyclesText, cyclesMarkdown, boundariesText, boundariesMarkdown, depsText,
+          depsMarkdown, diffText, markdown, changeImpactMarkdown(report, inventory), diffMarkdown(diff),
+          moduleGraphMermaid, moduleGraphDot, callGraphMermaid, callGraphDot, reachabilityMermaid, reachabilityDot,
+          inventorySarif, cyclesSarif, boundariesSarif, and depsSarif render display text, diagrams, and SARIF 2.1.0
+          logs.
         </p>
         <h2 id="compatibility">Saved reports and 0.x upgrades</h2>
         <p>
