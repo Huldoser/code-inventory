@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "kind": "module-cycles",
+  "snapshotId": "6117a5b2039145f7dda0a49ed75eaebb3eb2e08e7836a0baa1342357a39178f4",
+  "completeness": "complete",
+  "diagnostics": [],
+  "cycles": [],
+  "baseline": {
+    "snapshotId": "6117a5b2039145f7dda0a49ed75eaebb3eb2e08e7836a0baa1342357a39178f4",
+    "suppressed": 1
+  }
+}

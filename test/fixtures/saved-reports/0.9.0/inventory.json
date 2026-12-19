@@ -1,0 +1,764 @@
+{
+  "schemaVersion": 1,
+  "analyzer": {
+    "name": "code-inventory",
+    "version": "0.9.0",
+    "compilerVersion": "6.0.3"
+  },
+  "snapshotId": "6117a5b2039145f7dda0a49ed75eaebb3eb2e08e7836a0baa1342357a39178f4",
+  "config": {
+    "path": "tsconfig.json",
+    "hash": "ccba2190b3704def2bf85915de35db7d6fdb58c7fabd08816af5dd5805623c2a",
+    "entries": [
+      "tsconfig.json"
+    ],
+    "projects": [
+      "tsconfig.json"
+    ],
+    "inputs": [
+      {
+        "path": "tsconfig.json",
+        "hash": "ccba2190b3704def2bf85915de35db7d6fdb58c7fabd08816af5dd5805623c2a"
+      }
+    ]
+  },
+  "completeness": "complete",
+  "files": [
+    {
+      "path": "src/app.ts",
+      "hash": "cd809dd07237df7520ca6f398143e81ef782a37d5154b0f7ff1d76792c46f413",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "src/callbacks.ts",
+      "hash": "b56f2a12e141082c4c78698e932a24564d305b7635597850bc758747a7d967d9",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "src/cycle/a.ts",
+      "hash": "ca304e0730120547ffca589e3916f646746465a03dabb38ee20a02f8ebb89592",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "src/cycle/b.ts",
+      "hash": "11ff3910492f5d85dbb65012821860a66eab23b90c58a639a7ecea528f9b622e",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "src/db/store.ts",
+      "hash": "f370cf55c0f4f23cf53860b6836f3bda566ad50e245dfd137833499845723252",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "src/ns.ts",
+      "hash": "8d48ee921ee62c32e042640565d6a207920863fa0054a41b3ccf7921ffeb0960",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "src/orphan.ts",
+      "hash": "bf5ae2a90ed686bcdf98da75fc711657e45b7027b30cb7d471e47e788f960d63",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "src/ui/view.ts",
+      "hash": "896ff5dfc0d90c98d697b47d63c2add5b897eeeb3f84341b4c304073b25a7775",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    }
+  ],
+  "symbols": [
+    {
+      "id": "src/app.ts:236:function",
+      "name": "main",
+      "kind": "function",
+      "location": {
+        "file": "src/app.ts",
+        "start": 236,
+        "end": 375,
+        "line": 8,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/app.ts#main"
+      ]
+    },
+    {
+      "id": "src/callbacks.ts:0:function",
+      "name": "onReady",
+      "kind": "function",
+      "location": {
+        "file": "src/callbacks.ts",
+        "start": 0,
+        "end": 55,
+        "line": 1,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/callbacks.ts#onReady"
+      ]
+    },
+    {
+      "id": "src/callbacks.ts:57:function",
+      "name": "register",
+      "kind": "function",
+      "location": {
+        "file": "src/callbacks.ts",
+        "start": 57,
+        "end": 130,
+        "line": 5,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/callbacks.ts#register"
+      ]
+    },
+    {
+      "id": "src/cycle/a.ts:34:function",
+      "name": "cycleA",
+      "kind": "function",
+      "location": {
+        "file": "src/cycle/a.ts",
+        "start": 34,
+        "end": 127,
+        "line": 3,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/cycle/a.ts#cycleA"
+      ]
+    },
+    {
+      "id": "src/cycle/b.ts:34:function",
+      "name": "cycleB",
+      "kind": "function",
+      "location": {
+        "file": "src/cycle/b.ts",
+        "start": 34,
+        "end": 127,
+        "line": 3,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/cycle/b.ts#cycleB"
+      ]
+    },
+    {
+      "id": "src/db/store.ts:0:function",
+      "name": "loadRecord",
+      "kind": "function",
+      "location": {
+        "file": "src/db/store.ts",
+        "start": 0,
+        "end": 63,
+        "line": 1,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/db/store.ts#loadRecord"
+      ]
+    },
+    {
+      "id": "src/ns.ts:107:function",
+      "name": "label",
+      "kind": "function",
+      "location": {
+        "file": "src/ns.ts",
+        "start": 107,
+        "end": 184,
+        "line": 5,
+        "column": 3
+      },
+      "containerId": "src/ns.ts:47:namespace",
+      "scope": "production",
+      "exportedAs": []
+    },
+    {
+      "id": "src/ns.ts:13:variable",
+      "name": "DEFAULT_CONFIG",
+      "kind": "variable",
+      "location": {
+        "file": "src/ns.ts",
+        "start": 13,
+        "end": 44,
+        "line": 1,
+        "column": 14
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/ns.ts#DEFAULT_CONFIG"
+      ]
+    },
+    {
+      "id": "src/ns.ts:47:namespace",
+      "name": "Format",
+      "kind": "namespace",
+      "location": {
+        "file": "src/ns.ts",
+        "start": 47,
+        "end": 186,
+        "line": 3,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/ns.ts#Format"
+      ]
+    },
+    {
+      "id": "src/ns.ts:88:variable",
+      "name": "PREFIX",
+      "kind": "variable",
+      "location": {
+        "file": "src/ns.ts",
+        "start": 88,
+        "end": 103,
+        "line": 4,
+        "column": 16
+      },
+      "containerId": "src/ns.ts:47:namespace",
+      "scope": "production",
+      "exportedAs": []
+    },
+    {
+      "id": "src/orphan.ts:0:function",
+      "name": "lonely",
+      "kind": "function",
+      "location": {
+        "file": "src/orphan.ts",
+        "start": 0,
+        "end": 48,
+        "line": 1,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/orphan.ts#lonely"
+      ]
+    },
+    {
+      "id": "src/ui/view.ts:97:function",
+      "name": "render",
+      "kind": "function",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 97,
+        "end": 215,
+        "line": 4,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/ui/view.ts#render"
+      ]
+    }
+  ],
+  "references": [
+    {
+      "targetId": "src/callbacks.ts:0:function",
+      "kind": "import",
+      "location": {
+        "file": "src/app.ts",
+        "start": 114,
+        "end": 121,
+        "line": 4,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/callbacks.ts:57:function",
+      "kind": "import",
+      "location": {
+        "file": "src/app.ts",
+        "start": 123,
+        "end": 131,
+        "line": 4,
+        "column": 19
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/cycle/a.ts:34:function",
+      "kind": "import",
+      "location": {
+        "file": "src/app.ts",
+        "start": 166,
+        "end": 172,
+        "line": 5,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/ui/view.ts:97:function",
+      "kind": "import",
+      "location": {
+        "file": "src/app.ts",
+        "start": 205,
+        "end": 211,
+        "line": 6,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/callbacks.ts:57:function",
+      "kind": "call",
+      "location": {
+        "file": "src/app.ts",
+        "start": 271,
+        "end": 279,
+        "line": 9,
+        "column": 3
+      },
+      "callerId": "src/app.ts:236:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/callbacks.ts:0:function",
+      "kind": "read",
+      "location": {
+        "file": "src/app.ts",
+        "start": 280,
+        "end": 287,
+        "line": 9,
+        "column": 12
+      },
+      "callerId": "src/app.ts:236:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/ui/view.ts:97:function",
+      "kind": "call",
+      "location": {
+        "file": "src/app.ts",
+        "start": 300,
+        "end": 306,
+        "line": 10,
+        "column": 11
+      },
+      "callerId": "src/app.ts:236:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/cycle/a.ts:34:function",
+      "kind": "call",
+      "location": {
+        "file": "src/app.ts",
+        "start": 320,
+        "end": 326,
+        "line": 10,
+        "column": 31
+      },
+      "callerId": "src/app.ts:236:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/app.ts:236:function",
+      "kind": "call",
+      "location": {
+        "file": "src/app.ts",
+        "start": 377,
+        "end": 381,
+        "line": 13,
+        "column": 1
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/cycle/b.ts:34:function",
+      "kind": "import",
+      "location": {
+        "file": "src/cycle/a.ts",
+        "start": 9,
+        "end": 15,
+        "line": 1,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/cycle/b.ts:34:function",
+      "kind": "call",
+      "location": {
+        "file": "src/cycle/a.ts",
+        "start": 103,
+        "end": 109,
+        "line": 4,
+        "column": 22
+      },
+      "callerId": "src/cycle/a.ts:34:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/cycle/a.ts:34:function",
+      "kind": "import",
+      "location": {
+        "file": "src/cycle/b.ts",
+        "start": 9,
+        "end": 15,
+        "line": 1,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/cycle/a.ts:34:function",
+      "kind": "call",
+      "location": {
+        "file": "src/cycle/b.ts",
+        "start": 103,
+        "end": 109,
+        "line": 4,
+        "column": 22
+      },
+      "callerId": "src/cycle/b.ts:34:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/ns.ts:88:variable",
+      "kind": "read",
+      "location": {
+        "file": "src/ns.ts",
+        "start": 165,
+        "end": 171,
+        "line": 6,
+        "column": 12
+      },
+      "callerId": "src/ns.ts:107:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/db/store.ts:0:function",
+      "kind": "import",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 9,
+        "end": 19,
+        "line": 1,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/ns.ts:13:variable",
+      "kind": "import",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 54,
+        "end": 68,
+        "line": 2,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/ns.ts:47:namespace",
+      "kind": "import",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 70,
+        "end": 76,
+        "line": 2,
+        "column": 26
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/ns.ts:107:function",
+      "kind": "call",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 151,
+        "end": 163,
+        "line": 5,
+        "column": 10
+      },
+      "callerId": "src/ui/view.ts:97:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/ns.ts:47:namespace",
+      "kind": "read",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 151,
+        "end": 157,
+        "line": 5,
+        "column": 10
+      },
+      "callerId": "src/ui/view.ts:97:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/db/store.ts:0:function",
+      "kind": "call",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 164,
+        "end": 174,
+        "line": 5,
+        "column": 23
+      },
+      "callerId": "src/ui/view.ts:97:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/ns.ts:13:variable",
+      "kind": "read",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 189,
+        "end": 203,
+        "line": 5,
+        "column": 48
+      },
+      "callerId": "src/ui/view.ts:97:function",
+      "scope": "production"
+    }
+  ],
+  "modules": [
+    {
+      "callerId": null,
+      "specifier": "devleak",
+      "kind": "import",
+      "location": {
+        "file": "src/app.ts",
+        "start": 26,
+        "end": 35,
+        "line": 1,
+        "column": 27
+      },
+      "typeOnly": false,
+      "resolvedFile": "node_modules/devleak/index.d.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "ghost-pkg",
+      "kind": "import",
+      "location": {
+        "file": "src/app.ts",
+        "start": 61,
+        "end": 72,
+        "line": 2,
+        "column": 25
+      },
+      "typeOnly": false,
+      "resolvedFile": "node_modules/ghost-pkg/index.d.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "usedpkg",
+      "kind": "import",
+      "location": {
+        "file": "src/app.ts",
+        "start": 94,
+        "end": 103,
+        "line": 3,
+        "column": 21
+      },
+      "typeOnly": false,
+      "resolvedFile": "node_modules/usedpkg/index.d.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "./callbacks.js",
+      "kind": "import",
+      "location": {
+        "file": "src/app.ts",
+        "start": 139,
+        "end": 155,
+        "line": 4,
+        "column": 35
+      },
+      "typeOnly": false,
+      "resolvedFile": "src/callbacks.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "./cycle/a.js",
+      "kind": "import",
+      "location": {
+        "file": "src/app.ts",
+        "start": 180,
+        "end": 194,
+        "line": 5,
+        "column": 24
+      },
+      "typeOnly": false,
+      "resolvedFile": "src/cycle/a.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "./ui/view.js",
+      "kind": "import",
+      "location": {
+        "file": "src/app.ts",
+        "start": 219,
+        "end": 233,
+        "line": 6,
+        "column": 24
+      },
+      "typeOnly": false,
+      "resolvedFile": "src/ui/view.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "./b.js",
+      "kind": "import",
+      "location": {
+        "file": "src/cycle/a.ts",
+        "start": 23,
+        "end": 31,
+        "line": 1,
+        "column": 24
+      },
+      "typeOnly": false,
+      "resolvedFile": "src/cycle/b.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "./a.js",
+      "kind": "import",
+      "location": {
+        "file": "src/cycle/b.ts",
+        "start": 23,
+        "end": 31,
+        "line": 1,
+        "column": 24
+      },
+      "typeOnly": false,
+      "resolvedFile": "src/cycle/a.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "../db/store.js",
+      "kind": "import",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 27,
+        "end": 43,
+        "line": 1,
+        "column": 28
+      },
+      "typeOnly": false,
+      "resolvedFile": "src/db/store.ts"
+    },
+    {
+      "callerId": null,
+      "specifier": "../ns.js",
+      "kind": "import",
+      "location": {
+        "file": "src/ui/view.ts",
+        "start": 84,
+        "end": 94,
+        "line": 2,
+        "column": 40
+      },
+      "typeOnly": false,
+      "resolvedFile": "src/ns.ts"
+    }
+  ],
+  "exports": [
+    {
+      "file": "src/app.ts",
+      "name": "main",
+      "targetId": "src/app.ts:236:function"
+    },
+    {
+      "file": "src/callbacks.ts",
+      "name": "onReady",
+      "targetId": "src/callbacks.ts:0:function"
+    },
+    {
+      "file": "src/callbacks.ts",
+      "name": "register",
+      "targetId": "src/callbacks.ts:57:function"
+    },
+    {
+      "file": "src/cycle/a.ts",
+      "name": "cycleA",
+      "targetId": "src/cycle/a.ts:34:function"
+    },
+    {
+      "file": "src/cycle/b.ts",
+      "name": "cycleB",
+      "targetId": "src/cycle/b.ts:34:function"
+    },
+    {
+      "file": "src/db/store.ts",
+      "name": "loadRecord",
+      "targetId": "src/db/store.ts:0:function"
+    },
+    {
+      "file": "src/ns.ts",
+      "name": "DEFAULT_CONFIG",
+      "targetId": "src/ns.ts:13:variable"
+    },
+    {
+      "file": "src/ns.ts",
+      "name": "Format",
+      "targetId": "src/ns.ts:47:namespace"
+    },
+    {
+      "file": "src/orphan.ts",
+      "name": "lonely",
+      "targetId": "src/orphan.ts:0:function"
+    },
+    {
+      "file": "src/ui/view.ts",
+      "name": "render",
+      "targetId": "src/ui/view.ts:97:function"
+    }
+  ],
+  "diagnostics": [],
+  "limitations": [
+    "References describe source occurrences, not execution counts or reachability.",
+    "Public exports may have consumers outside the scanned root.",
+    "Reflection, framework conventions, mutable aliases and runtime dispatch may hide usages.",
+    "Default discovery omits dependency/build directories and does not follow symlinks.",
+    "Each source file is counted in one project context; configuration-dependent alternatives may differ.",
+    "Symbol IDs are snapshot-local and may change when source locations change."
+  ]
+}
