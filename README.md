@@ -1,6 +1,6 @@
 # <img src="docs/assets/mark.svg" alt="" width="40" height="40"> code-inventory
 
-Find where JavaScript, TypeScript, and Single File Component (`.vue`, `.svelte`, `.astro`) declarations are used. The CLI and library inventory functions, methods, constructors, classes, interfaces, types, enums, namespaces, and exported non-function `const` values (such as schemas, config objects, React contexts, and DI tokens), resolve references through imports and aliases, distinguish direct calls from other reads, and trace paths from source entry points. For `.vue`, `.svelte`, and `.astro` files, `<script>` blocks and `.astro` `---` frontmatter are extracted statically with exact source coordinates while template markup expressions are not evaluated or executed. Scanning reads the project without running its code.
+Find where JavaScript, TypeScript, and Single File Component (`.vue`, `.svelte`, `.astro`) declarations are used. The CLI and library inventory functions, methods, constructors, classes, interfaces, types, enums, namespaces, and exported non-function `const` values (such as schemas, config objects, React contexts, and DI tokens), resolve references through imports and aliases, distinguish direct calls from other reads, and trace paths from source entry points. For `.vue`, `.svelte`, and `.astro` files, `<script>` blocks and `.astro` `---` frontmatter are extracted statically with exact source coordinates while template markup expressions are not evaluated or executed. Powered by native TypeScript 7.1, scanning reads the project without running its code.
 
 ## Run your first scan
 
@@ -106,6 +106,12 @@ The server accepts optional `--config`, `--no-config`, `--project`, `--exclude`,
 
 Exposed read-only tools: `scan_summary`, `list_symbols`, `symbol_usages`, `list_findings`, `callers`, `callees`, `reachability`, `entry_path`, `change_impact`, `module_cycles`, `check_boundaries`, `dependency_audit`, `module_graph`, and `diff_inventories`. See the [MCP server reference](docs/reference.html#mcp) for full tool arguments.
 
+For the standalone MCP Registry package (`io.github.Huldoser/code-inventory`) exposing 15 read-only tools for Claude Code, Cursor, VS Code, and Codex, see [`code-inventory-mcp`](https://github.com/Huldoser/code-inventory-mcp).
+
+## Use in CI and GitHub Actions
+
+Run `--changed-since`, `--check-boundaries`, `--cycles`, or `--deps` with `--baseline`, `--format sarif`, and `--strict` in any CI pipeline. For turnkey GitHub Actions integration — fork-safe pull request change-impact comments, GitHub Code Scanning SARIF upload, and baseline gating — use the companion [`code-inventory-action`](https://github.com/Huldoser/code-inventory-action).
+
 ## Use the library
 
 From an ES module in a project with the package installed:
@@ -123,7 +129,7 @@ The package also exports `createScanner` (reusable incremental scanner with `sca
 
 ## Documentation website
 
-Open [the site home](docs/index.html) from a local checkout. The [guide](docs/guide.html) works through the fixture and shows how to [read a partial scan of the CLI](docs/guide.html#self-scan). The [reference](docs/reference.html) covers every CLI option, scope and project selection, snapshot fields, and analysis limits.
+Read the live documentation at [huldoser.github.io/code-inventory](https://huldoser.github.io/code-inventory/), or open [the site home](docs/index.html) from a local checkout. The [guide](docs/guide.html) works through the fixture, project setup, MCP, and CI, and shows how to [read a partial scan of the CLI](docs/guide.html#self-scan). The [reference](docs/reference.html) covers every CLI option, scope and project selection, snapshot fields, and analysis limits.
 
 The site is static HTML and CSS with relative links. It opens directly from disk, and the [docs directory](docs/) can be served as a GitHub Pages publishing source.
 

@@ -30,6 +30,7 @@
           <a href="#cli">CLI options</a>
           <a href="#config">Project configuration</a>
           <a href="#mcp">MCP server</a>
+          <a href="#ci">CI and GitHub Actions</a>
           <a href="#exit-codes">Exit codes</a>
           <a href="#projects">Project selection</a>
           <a href="#counts">Counts and findings</a>
@@ -193,7 +194,7 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             direct callers or callees). Requires <code>--callers</code> or <code>--callees</code>. When deeper reachable
             nodes exist beyond the limit, the JSON report sets <code>truncated: true</code>.
           </dd>
-          <dt><code>--changed-since revision</code></dt>
+          <dt id="changed-since"><code>--changed-since revision</code></dt>
           <dd>
             Compare a local Git revision directly with the tracked working tree under the scan root (including staged
             and unstaged changes), or pass a commit range such as <code>base..head</code> (two-dot tree diff) or
@@ -491,7 +492,13 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           project (only <code>change_impact</code> runs <code>git</code>). To scan a directory literally named
           <code>mcp</code>, pass a path prefix such as <code>code-inventory ./mcp</code>.
         </p>
-        <p>Configure MCP clients such as Claude Code or Cursor to launch the server over stdio:</p>
+        <p>
+          For the standalone MCP Registry server package (<code>io.github.Huldoser/code-inventory</code>) offering 15
+          read-only tools for Claude Code, Cursor, VS Code, and Codex, see
+          <a href="https://github.com/Huldoser/code-inventory-mcp"><code>code-inventory-mcp</code></a
+          >.
+        </p>
+        <p>Configure MCP clients such as Claude Code or Cursor to launch the built-in server over stdio:</p>
         <pre><code>{
   "mcpServers": {
     "code-inventory": {
@@ -594,6 +601,19 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             against either the live scanned directory or an optional second saved snapshot (<code>afterPath</code>).
           </dd>
         </dl>
+        <h2 id="ci">CI and GitHub Actions</h2>
+        <p>
+          Use the CLI directly in CI pipelines for architecture boundary checks (<code>--check-boundaries</code>),
+          module cycle detection (<code>--cycles</code>), dependency audits (<code>--deps</code>), Git change-impact
+          summaries (<code>--changed-since</code>), baseline gating (<code>--baseline</code>), and SARIF 2.1.0 output
+          (<code>--format sarif</code>) with <code>--strict</code> exit codes.
+        </p>
+        <p>
+          For GitHub workflows, the companion composite action
+          <a href="https://github.com/Huldoser/code-inventory-action"><code>code-inventory-action</code></a> packages
+          fork-safe pull request change-impact comments, SARIF upload to GitHub Code Scanning, and baseline-gated CI
+          checks out of the box.
+        </p>
         <h2 id="exit-codes">Exit codes</h2>
         <dl>
           <dt><code>0</code> · Success</dt>

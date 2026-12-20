@@ -6,7 +6,7 @@
     <title>Documentation | code-inventory</title>
     <meta
       name="description"
-      content="Inventory JavaScript and TypeScript declarations, inspect their references, and trace paths from source entry points."
+      content="Static code inventory for JavaScript, TypeScript, Vue, Svelte, and Astro powered by native TypeScript 7.1. Inspect symbol usages, call graphs, reachability, architecture boundaries, dependencies, and Git change impact without executing project code."
     />
     <link rel="icon" href="assets/mark.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="assets/site.css" />
@@ -28,8 +28,9 @@
         <div>
           <h1>Where is this symbol used?</h1>
           <p>
-            Trace calls, imports, and entry-point paths across JavaScript and TypeScript. Every resolved reference
-            points back to a line of source.
+            Trace calls, imports, reachability, and architecture rules across JavaScript, TypeScript, Vue, Svelte, and
+            Astro — powered by native TypeScript 7.1 with zero project code execution. Every resolved reference points
+            back to a line of source.
           </p>
           <div class="actions">
             <a class="primary" href="guide.html">Run your first scan</a><a href="reference.html#cli">CLI reference</a>
@@ -50,16 +51,71 @@ spec.test.ts:4:3  call  [test]</span></code></pre>
       <section class="resources">
         <h2>Working with an inventory</h2>
         <div class="cards">
-          <a class="card" href="guide.html#references"
-            ><h3>Inspect a declaration</h3>
-            <p>Follow an import alias and distinguish a callback reference from a direct call.</p></a
-          ><a class="card" href="guide.html#paths"
-            ><h3>Trace an entry point</h3>
-            <p>Follow the paths the scanner can resolve from a source file.</p></a
-          ><a class="card" href="reference.html#snapshot"
-            ><h3>Read the snapshot</h3>
-            <p>Look up JSON fields, source coordinates, diagnostics, and analysis limits.</p></a
-          >
+          <a class="card" href="guide.html#config">
+            <h3>Start with <code>code-inventory init</code></h3>
+            <p>
+              Scaffold a static <code>code-inventory.json</code> from manifests and framework files with zero project
+              code execution.
+            </p>
+          </a>
+          <a class="card" href="guide.html#references">
+            <h3>Symbol usages &amp; call graphs</h3>
+            <p>
+              Follow import aliases, distinguish direct calls from callback reads, and trace transitive callers and
+              callees.
+            </p>
+          </a>
+          <a class="card" href="guide.html#paths">
+            <h3>Reachability &amp; framework presets</h3>
+            <p>
+              Trace shortest paths from package, workspace, Next.js, Vite, Vue, SvelteKit, Astro, or React Router
+              entries.
+            </p>
+          </a>
+          <a class="card" href="reference.html#ci">
+            <h3>Boundaries, cycles &amp; dependencies</h3>
+            <p>
+              Enforce layer rules, detect circular imports, audit <code>package.json</code> dependencies, and gate new
+              issues with baselines and SARIF.
+            </p>
+          </a>
+          <a class="card" href="reference.html#changed-since">
+            <h3>Git change impact</h3>
+            <p>
+              Run <code>--changed-since</code> against a branch or commit range to see affected symbols, exports, and
+              candidate test paths.
+            </p>
+          </a>
+          <a class="card" href="reference.html#snapshot">
+            <h3>Snapshot &amp; library API</h3>
+            <p>
+              Look up <code>schemaVersion</code> 1 JSON fields, source coordinates, diagnostics, compatibility rules,
+              and incremental scanning.
+            </p>
+          </a>
+        </div>
+      </section>
+      <section class="resources">
+        <h2>Companion ecosystem</h2>
+        <p class="intro">
+          In addition to the built-in CLI, library, and <code>code-inventory mcp</code> stdio server, standalone
+          companion packages integrate static code intelligence into coding agents and GitHub Actions.
+        </p>
+        <div class="cards cards-two">
+          <a class="card" href="https://github.com/Huldoser/code-inventory-mcp">
+            <h3>MCP Server (<code>code-inventory-mcp</code>)</h3>
+            <p>
+              Standalone MCP Registry server (<code>io.github.Huldoser/code-inventory</code>) exposing 15 read-only
+              static analysis tools for Claude Code, Cursor, VS Code, and Codex.
+            </p>
+          </a>
+          <a class="card" href="https://github.com/Huldoser/code-inventory-action">
+            <h3>GitHub Action (<code>code-inventory-action</code>)</h3>
+            <p>
+              Composite GitHub Action for fork-safe PR change-impact comments, SARIF Code Scanning upload, and
+              baseline-gated CI checks.
+            </p>
+          </a>
         </div>
       </section>
     </main>
