@@ -50,7 +50,7 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "format:check": "prettier --check .",
-    "lint": "eslint src test/*.test.ts",
+    "lint": "eslint src scripts test/*.test.ts",
     "check": "npm run typecheck && npm run build && npm run lint && npm test && npm run format:check",
     "changeset": "changeset"
   },
