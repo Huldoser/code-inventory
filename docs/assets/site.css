@@ -187,6 +187,9 @@ pre code {
   gap: 1rem;
   margin-top: 1.3rem;
 }
+.cards-two {
+  grid-template-columns: repeat(2, 1fr);
+}
 .card {
   display: block;
   background: var(--surface);
@@ -253,7 +256,8 @@ footer {
 @media (max-width: 740px) {
   .hero,
   .layout,
-  .cards {
+  .cards,
+  .cards-two {
     grid-template-columns: minmax(0, 1fr);
   }
   .layout {
