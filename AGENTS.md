@@ -38,6 +38,8 @@ Notes for coding agents working in this repository. People should read CONTRIBUT
 - A change users can see updates `README.md` and the matching page in `docs/` in the same pull request.
 - Changesets: a change that affects users carries one (`npx changeset`). Breaking changes are `minor` before 1.0;
   never `major`.
-- Releases follow CONTRIBUTING.md, Releases: a release pull request made with `npx changeset version`, then the manual
-  "Publish to npm" workflow. Prepare or publish a release only when a maintainer asks for it, and if a step fails,
-  stop and report rather than publishing by hand.
+- Releases follow CONTRIBUTING.md, Releases: merging a release pull request made with `npx changeset version` triggers
+  the "Publish to npm" workflow (`.github/workflows/release.yml`) automatically on `main` (`detect` -> `pack` -> `npm`
+  environment approval -> npm publish -> automatic `v<version>` tag and GitHub Release), with `workflow_dispatch` as a
+  manual fallback. Prepare or publish a release only when a maintainer asks for it, and if a step fails, stop and report
+  rather than publishing by hand.

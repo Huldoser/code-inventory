@@ -16,9 +16,9 @@ No dependency needs an install script, so installs skip them.
 | Command                                                  | Does                                                                                     |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `npm run check`                                          | Everything CI checks in the project: typecheck, build, lint, tests and formatting.       |
-| `npm run typecheck`                                      | Type checks `src/`, the tests and the Vitest config.                                     |
+| `npm run typecheck`                                      | Type checks `src/`, `scripts/`, the tests and the Vitest config.                         |
 | `npm run build`                                          | Compiles `src/` to `dist/`.                                                              |
-| `npm run lint`                                           | Checks ESLint rules on `src/` and the tests.                                             |
+| `npm run lint`                                           | Checks ESLint rules on `src/`, `scripts/` and the tests.                                 |
 | `npm test`                                               | Runs the Vitest suite. The CLI tests run `dist/cli.js`, so build first.                  |
 | `npm run format:check`                                   | Checks formatting without rewriting files. `npx prettier --write <files>` rewrites them. |
 | `npm pack --dry-run --ignore-scripts`                    | Lists the files the package would publish, as CI does.                                   |
@@ -71,12 +71,12 @@ Before 1.0:
 
 ## Releases
 
-Releases are made from `main`. Changesets collect there until a maintainer releases them; merging a pull request
-publishes nothing.
+Releases are made from `main`. Changesets collect there until a maintainer releases them; normal pushes to `main`
+short-circuit in the `detect` job of `.github/workflows/release.yml` and publish nothing.
 
 1. Read each pending changeset in `.changeset/` and check that the docs describe it. Fix what's missing in a pull
    request first.
-2. From an up-to-date `main`, make a branch such as `release-0.5.0` and run
+2. From an up-to-date `main`, make a branch such as `release-0.11.0` and run
    `GITHUB_TOKEN=$(gh auth token) npx changeset version`. It raises the version in `package.json`, writes the
    `CHANGELOG.md` entry with a link to each pull request, and deletes the changesets it used. The token is set for this
    one command and stored nowhere.
@@ -84,13 +84,21 @@ publishes nothing.
    too, then `npm run check`.
 4. Commit as "Release x.y.z", push, and open a pull request. Review the `CHANGELOG.md` entry and the version, and
    squash merge it when the checks pass.
-5. Run the "Publish to npm" workflow from the Actions tab on `main`, with the bootstrap box left unticked. It builds,
-   checks and packs the package, then publishes that tarball from the `npm` environment, which only `main` may use and
-   which waits for a maintainer's approval. npm's trusted publisher for the package names this repository,
-   `release.yml` and the `npm` environment, so no npm token is involved.
-6. Check that npm lists the version with `npm view code-inventory@x.y.z --prefer-online`; it can take a few minutes.
-   Then create the `vx.y.z` tag and the GitHub release on the release commit, with the version's `CHANGELOG.md` entry
-   as its notes.
+5. Merging the release pull request automatically triggers the "Publish to npm" workflow (`.github/workflows/release.yml`)
+   on `main`:
+   - `detect` checks that `package.json` has a stable `x.y.z` version, `.changeset/` has no pending changesets,
+     `CHANGELOG.md` leads with `## x.y.z`, and `refs/tags/vx.y.z` does not yet exist on `origin`.
+   - `pack` installs dependencies, runs `npm run check`, packs the tarball, records its SHA-256, and uploads it as an
+     artifact.
+   - `publish` runs in the `npm` environment (protected `main` only, waiting for a maintainer's approval), downloads the
+     tested tarball without checking out the repository or running `npm ci`, verifies its SHA-256, and publishes via npm
+     Trusted Publishing (`release.yml` + `npm` environment, no npm token).
+   - `github-release` runs `node scripts/release.ts --publish` to idempotently create the immutable `vx.y.z` tag and
+     GitHub Release from the leading `CHANGELOG.md` section.
+6. Approve the `npm` environment deployment when prompted, then check that npm lists the version with
+   `npm view code-inventory@x.y.z --prefer-online` and that the `vx.y.z` tag and GitHub Release were created. If an
+   incomplete release needs to be retried, run the "Publish to npm" workflow manually on `main` via `workflow_dispatch`
+   (or re-run failed jobs).
 
 ### When a release goes wrong
 
