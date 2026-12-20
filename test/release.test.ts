@@ -20,6 +20,11 @@ const SHA_B = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const SHA_TAG_1 = '1111111111111111111111111111111111111111';
 const SHA_TAG_2 = '2222222222222222222222222222222222222222';
 const RELEASE_SCRIPT = resolve(import.meta.dirname, '../scripts/release.ts');
+// Node 22.12–22.17 require --experimental-strip-types to execute .ts files directly;
+// Node 22.18+ / 24 / 26 enable type stripping by default (process.features.typescript === 'strip').
+const RELEASE_NODE_ARGS = process.features.typescript
+  ? [RELEASE_SCRIPT]
+  : ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', RELEASE_SCRIPT];
 
 const SAMPLE_CHANGELOG = `# code-inventory
 
@@ -392,7 +397,7 @@ describe('release script CLI', () => {
     mkdirSync(join(dir, '.changeset'));
     writeFileSync(join(dir, '.changeset', 'pending-change.md'), '---\n"code-inventory": patch\n---\n\nChange.\n');
 
-    const result = spawnSync(process.execPath, [RELEASE_SCRIPT, '--detect'], {
+    const result = spawnSync(process.execPath, [...RELEASE_NODE_ARGS, '--detect'], {
       cwd: dir,
       env: { ...process.env, GITHUB_OUTPUT: outputFile, GITHUB_EVENT_NAME: 'push' },
       encoding: 'utf8',
@@ -405,7 +410,7 @@ describe('release script CLI', () => {
   });
 
   it('rejects unknown CLI arguments', () => {
-    const result = spawnSync(process.execPath, [RELEASE_SCRIPT, '--unknown'], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [...RELEASE_NODE_ARGS, '--unknown'], { encoding: 'utf8' });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Usage: node scripts/release.ts');
   });
