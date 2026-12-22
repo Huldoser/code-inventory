@@ -500,8 +500,23 @@ describe('MCP tools', () => {
       const text = callTool(server, name, args).result!.content[0]!.text;
       expect(text.length, name).toBeLessThanOrEqual(30_000);
       expect(text).not.toContain('\n');
-      expect(JSON.parse(text).shortened.hint).toContain('limit and offset');
+      expect(JSON.parse(text).shortened.hint).toContain('offset');
     }
+
+    // Reading on from what was returned misses nothing, even when a page is cut to fit.
+    const seen: string[] = [];
+    for (let offset = 0, total = 1; offset < total;) {
+      const page = parseToolResult<{ total: number; returned: number; references: { location: string }[] }>(
+        server,
+        'symbol_usages',
+        { symbol: 'target', limit: 500, offset },
+      );
+      expect(page.returned).toBe(page.references.length);
+      seen.push(...page.references.map((reference) => reference.location));
+      offset += page.returned;
+      total = page.total;
+    }
+    expect(new Set(seen).size).toBe(count);
     const callersResult = parseToolResult<{
       nodes: unknown[];
       shortened: { lists: Record<string, { total: number; returned: number }> };

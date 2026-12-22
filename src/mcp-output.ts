@@ -58,8 +58,11 @@ function shorten(result: Record<string, unknown>, maxChars: number): string {
     const text = JSON.stringify({ ...result, ...omission(lists, totals) });
     const largest = lists.filter((list) => list.items.length > 1).sort((a, b) => b.size - a.size)[0];
     if (text.length <= maxChars || !largest) return text;
-    if (!totals.has(largest.path)) totals.set(largest.path, largest.items.length);
+    // A paged tool reports `total` and `returned`. Keep them true, because clients add `returned` to `offset`.
+    const paged = typeof result.returned === 'number' && result[largest.path] === largest.items;
+    if (!totals.has(largest.path)) totals.set(largest.path, paged ? Number(result.total) : largest.items.length);
     largest.items.length = Math.ceil(largest.items.length / 2);
+    if (paged) result.returned = largest.items.length;
   }
 }
 
@@ -72,7 +75,7 @@ function omission(lists: List[], totals: Map<string, number>) {
       lists: Object.fromEntries(
         shown.map((list) => [list.path, { total: totals.get(list.path), returned: list.items.length }]),
       ),
-      hint: 'Narrow the query with limit and offset, maxDepth, file, scope or directory. The CLI with --format json --output <file> writes the full report.',
+      hint: 'Read on with offset, or narrow the query with maxDepth, file, scope or directory. The CLI with --format json --output <file> writes the full report.',
     },
   };
 }
