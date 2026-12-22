@@ -229,7 +229,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'list_findings',
     description:
-      'List declarations with no local references found or exports without local usage. Anonymous functions and members required by external types are left out.',
+      'List declarations with no local references found or exports without local usage. Anonymous functions and members called by outside code are left out.',
     inputSchema: {
       type: 'object',
       properties: {

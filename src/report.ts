@@ -19,7 +19,7 @@ export function summary(inventory: Inventory): string {
       `${inventory.references.length} references, ${calls} direct call sites` +
         (possible ? `, ${possible} possible through interfaces or overrides` : ''),
       `${candidates.filter((finding) => finding.kind === 'no-references-found').length} symbols with no references found` +
-        (external ? ` (${external} members required by external types not counted)` : ''),
+        (external ? ` (${external} members called by outside code not counted)` : ''),
       `${candidates.filter((finding) => finding.kind === 'exported-without-local-usage').length} exports without local usage`,
       analysisLine(inventory),
       ...Object.entries(diagnosticCounts(inventory.diagnostics)).map(([code, count]) => `  ${code}: ${count}`),

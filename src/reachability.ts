@@ -1,9 +1,9 @@
 import { posix } from 'node:path';
 import { globMatcher } from './globs.ts';
 import type { EntryOrigin } from './package-entries.ts';
-import { selectSymbol } from './query.ts';
+import { isAnonymous, selectSymbol } from './query.ts';
 import { shortestPaths, type Edge } from './search.ts';
-import type { CodeSymbol, Inventory, Location, ModuleReference } from './model.ts';
+import type { CodeSymbol, Inventory, Location, ModuleReference, SymbolKind } from './model.ts';
 
 type Step = {
   from: string;
@@ -36,6 +36,7 @@ export interface Reachability {
 }
 
 const moduleId = (file: string) => 'module:' + file;
+const callable = new Set<SymbolKind>(['function', 'method', 'constructor']);
 
 /** Trace resolved direct calls, construction, JSX elements and literal module edges from selected source files. */
 export function reachability(
@@ -62,31 +63,31 @@ export function reachability(
   const invoked = new Set<string>();
   for (const selector of options.entrySymbols ?? []) {
     const symbol = selectSymbol(inventory, selector);
-    if (!['function', 'method', 'constructor'].includes(symbol.kind)) {
+    if (!callable.has(symbol.kind)) {
       throw new Error('Entry symbol must be a function, method or constructor: ' + selector);
     }
     invoked.add(symbol.id);
   }
   if (options.entryExports) {
     const symbolsById = new Map<string, CodeSymbol>();
-    const classMembers = new Map<string, string[]>();
+    const members = new Map<string, string[]>();
     for (const symbol of inventory.symbols) {
       symbolsById.set(symbol.id, symbol);
-      if (symbol.containerId && (symbol.kind === 'constructor' || symbol.kind === 'method')) {
-        const list = classMembers.get(symbol.containerId);
-        if (list) list.push(symbol.id);
-        else classMembers.set(symbol.containerId, [symbol.id]);
+      // Code outside the class can't call a `#private` member, and nothing can name an anonymous function.
+      if (!symbol.containerId || !callable.has(symbol.kind) || symbol.name.startsWith('#') || isAnonymous(symbol)) {
+        continue;
       }
+      const list = members.get(symbol.containerId);
+      if (list) list.push(symbol.id);
+      else members.set(symbol.containerId, [symbol.id]);
     }
     for (const exported of inventory.exports) {
       if (!selected.has(exported.file) || !exported.targetId) continue;
       const symbol = symbolsById.get(exported.targetId);
       if (!symbol) continue;
-      if (symbol.kind === 'function' || symbol.kind === 'method' || symbol.kind === 'constructor') {
-        invoked.add(symbol.id);
-      } else if (symbol.kind === 'class') {
-        invoked.add(symbol.id);
-        for (const memberId of classMembers.get(symbol.id) ?? []) invoked.add(memberId);
+      if (callable.has(symbol.kind) || symbol.kind === 'class') invoked.add(symbol.id);
+      if (symbol.kind === 'class' || symbol.kind === 'variable') {
+        for (const memberId of members.get(symbol.id) ?? []) invoked.add(memberId);
       }
     }
   }

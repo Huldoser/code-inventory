@@ -1,0 +1,282 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { expect, it, onTestFinished } from 'vitest';
+import { createScanner, findings, reachability, scan, type Inventory } from '../src/index.ts';
+import { blockingDiagnostics } from '../src/diagnostics.ts';
+
+const config = '{"compilerOptions":{"module":"ESNext","moduleResolution":"Bundler","strict":true,"types":[]}}';
+
+function write(root: string, files: Record<string, string>): void {
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), content);
+  }
+}
+
+function project(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), 'inventory-resolution-'));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  write(root, { 'tsconfig.json': config, ...files });
+  return root;
+}
+
+const scanFiles = (files: Record<string, string>) => scan(project(files));
+
+/** List references as `kind target@line <- line`, with `?` for possible ones. */
+function uses(inventory: Inventory, ...names: string[]): string[] {
+  const byId = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
+  return inventory.references.flatMap((reference) => {
+    const target = byId.get(reference.targetId)!;
+    if (!names.includes(target.name)) return [];
+    const mark = reference.dispatch ? '?' : '';
+    return `${reference.kind}${mark} ${target.kind} ${target.name}@${target.location.line} <- ${reference.location.line}`;
+  });
+}
+
+const findingNames = (inventory: Inventory) => {
+  const byId = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol.name]));
+  return findings(inventory).map((finding) => byId.get(finding.symbolId));
+};
+
+const codes = (inventory: Inventory) => inventory.diagnostics.map((diagnostic) => diagnostic.code);
+
+it('links an interface to implementations below an abstract class and in a base class', () => {
+  const inventory = scanFiles({
+    'a.ts': `interface Store { load(): void }
+abstract class Base implements Store { abstract load(): void }
+class Disk extends Base { load() {} }
+class Shared { load() {} }
+class Cache extends Shared implements Store {}
+export function run(store: Store) { store.load(); }
+export const all = [Disk, Cache];
+`,
+  });
+  expect(uses(inventory, 'load')).toEqual(['call? method load@3 <- 6', 'call? method load@4 <- 6']);
+});
+
+it('matches an object only to the parts of a union that it can be', () => {
+  const inventory = scanFiles({
+    'a.ts': `interface Plugin { run(): void }
+class App { port = 1; run() {} }
+export async function make(): Promise<Plugin> { return { run() {} }; }
+export const off: Plugin | App | false = { run() {} };
+export function plugins(plugin: Plugin) { plugin.run(); }
+export function apps(app: App) { app.run(); }
+`,
+  });
+  expect(uses(inventory, 'run')).toEqual([
+    'call? method run@3 <- 5',
+    'call? method run@4 <- 5',
+    'call method run@2 <- 6',
+  ]);
+});
+
+it("links calls to implementations in another package and through the project's own .d.ts files", () => {
+  const composite = (references: string) =>
+    `{"compilerOptions":{"composite":true,"module":"ESNext","moduleResolution":"Bundler","types":[],"paths":{"@m/core":["../core/index.ts"]}},"include":["*.ts"]${references ? ',"references":[{"path":"../core"}]' : ''}}`;
+  const inventory = scanFiles({
+    'tsconfig.json': '{"files":[],"references":[{"path":"core"},{"path":"db"}]}',
+    'core/tsconfig.json': composite(''),
+    'core/index.ts': `export interface Store { load(): void }
+export abstract class Job { abstract work(): void; start() { this.work(); } }
+export function run(store: Store) { store.load(); }
+`,
+    'db/tsconfig.json': composite('../'),
+    'db/index.ts': `import { Job, type Store } from '@m/core';
+export class Db implements Store { load() {} }
+export class Sync extends Job { work() {} }
+`,
+  });
+  expect(inventory.diagnostics).toEqual([]);
+  expect(uses(inventory, 'load', 'work')).toEqual(['call? method work@3 <- 2', 'call? method load@2 <- 3']);
+
+  const declared = scanFiles({
+    'types.d.ts': 'interface Store { load(): void }\n',
+    'a.ts': 'export class Db implements Store { load() {} }\nexport const run = (store: Store) => store.load();\n',
+  });
+  expect(uses(declared, 'load')).toEqual(['call? method load@1 <- 2']);
+  expect(findingNames(declared)).not.toContain('load');
+});
+
+it('records private members that are read, written or passed along', () => {
+  const inventory = scanFiles({
+    'a.ts': `export class Box {
+  get #size() { return 1; }
+  set #size(value: number) {}
+  #label = () => 'a';
+  read() { return this.#size; }
+  write() { this.#size = 2; }
+  pass() { return [1].map(this.#label); }
+  has(value: object) { return #label in value; }
+}
+`,
+  });
+  expect(uses(inventory, '#size', '#label')).toEqual([
+    'call method #size@2 <- 5',
+    'call method #size@3 <- 6',
+    'read function #label@4 <- 7',
+  ]);
+});
+
+it('keeps a value apart from a type with the same name', () => {
+  const inventory = scanFiles({
+    'a.ts': `declare function schema<T>(value: T): { parse(): T };
+export const User = schema({ name: '' });
+export type User = ReturnType<typeof User.parse>;
+const make = () => 1;
+export const Made = make;
+export type Made = number;
+export const Tag: unique symbol = Symbol();
+export type Tag<T> = { [Tag]: T };
+`,
+    'b.ts': `import { User, Made, type Tag } from './a';
+const user: User = User.parse();
+Made();
+export const made: Made = 1;
+export let tag: Tag<typeof user>;
+`,
+  });
+  expect(uses(inventory, 'User')).toEqual([
+    'type variable User@2 <- 3',
+    'import variable User@2 <- 1',
+    'import type User@3 <- 1',
+    'type type User@3 <- 2',
+    'read variable User@2 <- 2',
+  ]);
+  expect(uses(inventory, 'make', 'Made')).toEqual([
+    'read function make@4 <- 5',
+    'import function make@4 <- 1',
+    'import type Made@6 <- 1',
+    'call function make@4 <- 3',
+    'type type Made@6 <- 4',
+  ]);
+  expect(uses(inventory, 'Tag')).toContain('type variable Tag@7 <- 8');
+  expect(findingNames(inventory)).not.toContain('User');
+});
+
+it('credits a class, not the interface that extends it, and counts both as used', () => {
+  const inventory = scanFiles({
+    'core.ts': 'export class Editor { constructor() {} run() {} }\n',
+    'plugin.ts': "export {};\ndeclare module './core' { interface Editor { bold(): void } }\n",
+    'use.ts': "import { Editor } from './core';\nnew Editor().run();\n",
+  });
+  expect(uses(inventory, 'Editor', 'constructor').filter((use) => !use.startsWith('import'))).toEqual([
+    'construct class Editor@1 <- 2',
+    'construct constructor constructor@1 <- 2',
+    'type interface Editor@2 <- 2',
+  ]);
+  expect(findingNames(inventory)).not.toContain('Editor');
+});
+
+it('treats properties and bindings that are assigned again as possible targets', () => {
+  const inventory = scanFiles({
+    'job.ts': `const noop = () => {};
+export class Job {
+  onDone = noop;
+  onFail = () => {};
+  onClick = () => {};
+  constructor() { this.onClick = this.onClick.bind(this); }
+  listen(done: () => void) { this.onDone = done; }
+  finish() { this.onDone(); this.onFail(); this.onClick(); }
+}
+let load = () => {};
+({ load } = { load: noop });
+load();
+let Kind = class {};
+Kind = class {};
+new Kind();
+`,
+    'job.test.ts': "import { Job } from './job';\nconst job = new Job();\njob.onFail = () => {};\njob.finish();\n",
+  });
+  const calls = uses(inventory, 'noop', 'onFail', 'onClick', 'load', 'Kind').filter((use) => /^c/.test(use));
+  expect(calls).toEqual([
+    'call? function noop@1 <- 8',
+    'call function onFail@4 <- 8',
+    'call function onClick@5 <- 8',
+    'call? function load@10 <- 12',
+    'construct? class Kind@13 <- 15',
+  ]);
+  // `onDone`, `load` and `Kind` can also hold something else.
+  expect(codes(inventory).filter((code) => code === 'unresolved-call')).toHaveLength(3);
+});
+
+it('limits the possible references of one interface member and says where it stopped', () => {
+  const count = 150;
+  const each = (line: (i: number) => string) => Array.from({ length: count }, (_, i) => line(i)).join('\n');
+  const inventory = scanFiles({
+    'a.ts': `interface Closable { close(): void }
+interface Late { close(): void }
+export class Both implements Closable, Late { close() {} }
+${each((i) => `export class Item${i} implements Closable { close() {} }`)}
+${each((i) => `export const use${i} = (item: Closable) => item.close();`)}
+export class Last implements Late { close() {} }
+export const late = (item: Late) => item.close();
+`,
+  });
+  const perCall = new Map<number, number>();
+  for (const { dispatch, location } of inventory.references) {
+    if (dispatch) perCall.set(location.start, (perCall.get(location.start) ?? 0) + 1);
+  }
+  // Every call either lists all implementations or is reported.
+  const full = Math.floor(20_000 / (count + 1));
+  expect([...perCall.values()]).toEqual([...Array<number>(full).fill(count + 1), 2]);
+  expect(codes(inventory)).toEqual(Array(count - full).fill('dispatch-limit'));
+  expect(findingNames(inventory)).not.toContain('close');
+  expect(blockingDiagnostics(inventory.diagnostics)).toEqual([]);
+});
+
+it('leaves members that JavaScript calls out of the findings', () => {
+  const inventory = scanFiles({
+    'a.ts': `class Money { toString() { return ''; } static [Symbol.hasInstance]() { return true; } other() {} }
+const box = { toJSON: () => 1, 'valueOf'() { return 1; } };
+const toString = () => '';
+export const all = [Money, box];
+`,
+  });
+  expect(findingNames(inventory).sort()).toEqual(['all', 'other', 'toString']);
+  expect(inventory.symbols.find((symbol) => symbol.name === 'toString')?.externalContract).toBe(true);
+});
+
+it('lets outside code call every callable member of an entry file’s exports', () => {
+  const inventory = scanFiles({
+    'a.ts': `export class App { get = () => 1; post() {} #hidden = () => 2; }
+export const api = { list: () => 1, remove() {} };
+`,
+  });
+  const report = reachability(inventory, ['a.ts'], { entryExports: true });
+  const status = (state: string) =>
+    report.declarations.filter((item) => item.status === state).map((item) => item.name);
+  expect(status('reachable').sort()).toEqual(['App', 'get', 'list', 'post', 'remove']);
+  expect(status('no-known-path')).toEqual(['#hidden']);
+});
+
+it('says nothing about super() when the base class has no constructor', () => {
+  const inventory = scanFiles({
+    'a.ts': 'class Base {}\nclass Sub extends Base { constructor() { super(); } }\nnew Sub();\n',
+  });
+  expect(inventory.completeness).toBe('complete');
+});
+
+it('scans code that nests deeper than the call stack', () => {
+  const inventory = scanFiles({
+    'a.ts': `const f = () => 1;\nexport const text = ${"'x' + ".repeat(6000)}f();\n`,
+  });
+  expect(uses(inventory, 'f')).toEqual(['call function f@1 <- 2']);
+});
+
+it('keeps scanning after one update replaces a project', () => {
+  const part = (name: string) => ({
+    [`${name}/tsconfig.json`]: '{"compilerOptions":{"composite":true,"types":[]},"include":["*.ts"]}',
+    [`${name}/index.ts`]: `export const ${name} = () => 1;\n`,
+  });
+  const solution = (...names: string[]) => JSON.stringify({ files: [], references: names.map((path) => ({ path })) });
+  const root = project({ 'tsconfig.json': solution('a', 'b'), ...part('a'), ...part('b'), ...part('c') });
+  const scanner = createScanner(root);
+  onTestFinished(() => scanner.close());
+  const names = () => scanner.scan().symbols.map((symbol) => symbol.name);
+  expect(names()).toEqual(['a', 'b']);
+  write(root, { 'tsconfig.json': solution('b', 'c') });
+  expect(names()).toEqual(['b', 'c']);
+  expect(scanner.scan().snapshotId).toBe(scan(root).snapshotId);
+});

@@ -6,6 +6,7 @@ const expected = new Set([
   'mutable-binding',
   // Reported by versions before 0.11.
   'accessor-dispatch',
+  'dispatch-limit',
   'dynamic-module',
   'typecheck-skipped',
 ]);

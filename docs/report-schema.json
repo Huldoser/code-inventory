@@ -96,7 +96,7 @@
         },
         "externalContract": {
           "const": true,
-          "description": "A type declared outside the analyzed source requires this member, so its callers can be outside the scan."
+          "description": "A type declared outside the analyzed source requires this member, or JavaScript runs it itself, so its callers can be outside the scan."
         },
         "inline": {
           "const": true,

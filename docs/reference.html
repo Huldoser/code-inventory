@@ -303,9 +303,11 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             <code>--entry</code>, <code>--entry-glob</code>, <code>--package-entries</code>,
             <code>--workspace-entries</code>, <code>--next-routes</code>, <code>--next-app</code>, or
             <code>--preset</code>. Exported functions, methods, constructors, and classes are included; for exported
-            classes, all directly contained constructors and methods are included because visibility modifiers are not
-            stored in snapshots. Non-callable exports such as types, interfaces, enums, and plain values are skipped.
-            Library callers can pass <code>reachability(inventory, files, { entryExports: true })</code>.
+            classes and constants, all directly contained constructors, methods, and named functions are included,
+            except <code>#private</code> ones. Members marked <code>private</code> are included because visibility
+            modifiers are not stored in snapshots. Non-callable exports such as types, interfaces, enums, and plain
+            values are skipped. Library callers can pass
+            <code>reachability(inventory, files, { entryExports: true })</code>.
           </dd>
           <dt><code>--entry-symbol name-or-id</code></dt>
           <dd>
@@ -665,10 +667,11 @@ node dist/cli.js mcp [directory] [options]</code></pre>
               </li>
             </ul>
             Ordinary dynamic code doesn't fail the check, even though it makes the scan <code>partial</code>:
-            <code>unresolved-call</code>, <code>mutable-binding</code>, <code>dynamic-module</code>,
-            <code>typecheck-skipped</code>, and type errors. The summary shows how many diagnostics fail:
-            <code>Analysis: partial; 21 diagnostics (2 fail --strict)</code>. To require a complete scan, check that
-            <code>completeness</code> is <code>complete</code> in the JSON report. Before 0.11, any partial scan failed.
+            <code>unresolved-call</code>, <code>mutable-binding</code>, <code>dispatch-limit</code>,
+            <code>dynamic-module</code>, <code>typecheck-skipped</code>, and type errors. The summary shows how many
+            diagnostics fail: <code>Analysis: partial; 21 diagnostics (2 fail --strict)</code>. To require a complete
+            scan, check that <code>completeness</code> is <code>complete</code> in the JSON report. Before 0.11, any
+            partial scan failed.
           </dd>
         </dl>
         <h2 id="projects">Project selection</h2>
@@ -733,15 +736,29 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           implementations. Each known one gets a reference with <code>dispatch: 'possible'</code>, counted in
           <code>possibleCallSites</code> and left out of <code>directCallSites</code>. Callers, callees, entry paths,
           and change impact follow these references and mark each such step as possible. Of several shortest paths they
-          show one with the fewest possible steps.
+          show one with the fewest possible steps. When the base class has code of its own for the method, that method
+          is a certain target and the overrides are possible ones. An object literal counts as an implementation when
+          its type is written out or follows from where it is used. An object that only happens to have the right shape
+          doesn't.
+        </p>
+        <p>
+          One member gets at most 20,000 possible references. After that, a call through it that has several
+          implementations gets a <code>dispatch-limit</code> diagnostic instead of its possible references. Every
+          implementation still gets at least one.
+        </p>
+        <p>
+          A class, function, or constant can share its name with a type. Type positions such as
+          <code>let user: User</code> count for the type, everything else counts for the value, and an import counts for
+          both.
         </p>
         <p>
           <code>findings()</code> separates local declarations without meaningful usage from exports without local
           usage. Imports and re-exports alone do not count as meaningful usage. Export visibility includes exports
           anywhere in the analyzed source. Review the package’s entry points to determine which exports it exposes. Two
           kinds of declaration are never findings: anonymous functions, which nothing can refer to by name, and members
-          that a type outside the analyzed source requires (<code>externalContract: true</code>), such as the
-          <code>get</code> of a <code>ProxyHandler</code>.
+          that code outside the analyzed source calls (<code>externalContract: true</code>). Those are members that an
+          outside type requires, such as the <code>get</code> of a <code>ProxyHandler</code>, and members that
+          JavaScript runs itself, such as <code>toString</code>, <code>toJSON</code> and <code>[Symbol.iterator]</code>.
         </p>
         <h2 id="snapshot">JSON snapshot</h2>
         <dl>
@@ -948,10 +965,10 @@ node dist/cli.js mcp [directory] [options]</code></pre>
         <p>
           TS-prefixed codes are compiler diagnostics. <code>typecheck-skipped</code> indicates that
           <code>--skip-typecheck</code> omitted semantic type checking. unresolved-module and dynamic-module identify
-          missing module edges. unresolved-call and mutable-binding identify uncertainty about invocation targets, as
-          accessor-dispatch does in reports made before 0.11. Inspect the diagnostic location alongside the usage or
-          path. Scope is snapshot-wide, so a partial scan can still contain individually verifiable calls. The inventory
-          summary groups diagnostics by code.
+          missing module edges. unresolved-call, mutable-binding and dispatch-limit identify uncertainty about
+          invocation targets, as accessor-dispatch does in reports made before 0.11. Inspect the diagnostic location
+          alongside the usage or path. Scope is snapshot-wide, so a partial scan can still contain individually
+          verifiable calls. The inventory summary groups diagnostics by code.
         </p>
         <h2 id="boundaries">Analysis limits</h2>
         <p>
