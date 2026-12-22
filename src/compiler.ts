@@ -461,7 +461,7 @@ function* aliasedPaths(
         yield normalizePath(
           resolve(
             base,
-            target.replace('*', () => matched),
+            target.replaceAll('*', () => matched),
           ),
         );
     }
