@@ -24,7 +24,7 @@ import { analysisLine, blockingDiagnostics } from './diagnostics.ts';
 import { diffInventories, diffMarkdown, diffText } from './diff.ts';
 import type { Inventory } from './model.ts';
 import { frameworkEntries } from './framework-entries.ts';
-import { scaffoldConfig } from './init.ts';
+import { scaffoldConfig, withoutUnmatchedEntries } from './init.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
 import { packageEntries, workspaceEntries } from './package-entries.ts';
 import type { ScanOptions } from './projects.ts';
@@ -169,7 +169,7 @@ function runInitCli(args: string[]): void {
     throw new Error('Output path must not be empty.');
   }
   const directory = positionals[0] ?? '.';
-  const result = scaffoldConfig(directory);
+  const result = withoutUnmatchedEntries(directory, scaffoldConfig(directory));
   const json = JSON.stringify(result.config, null, 2) + '\n';
   if (values.stdout) {
     process.stdout.write(json);

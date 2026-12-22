@@ -766,6 +766,14 @@ export interface DependencyAuditOptions {
  * Audit external package imports in an inventory against `package.json` manifests (root and workspaces).
  * Reports unlisted imports, production runtime imports of devDependencies, and declared packages with no static source imports.
  */
+function isProjectAsset(file: string): boolean {
+  return (
+    !file.startsWith('../') &&
+    !/(?:^|\/)node_modules\//.test(file) &&
+    !/\.(?:[cm]?[jt]sx?|vue|svelte|astro)$/.test(file)
+  );
+}
+
 export function dependencyAudit(
   directory: string,
   inventory: Inventory,
@@ -816,6 +824,8 @@ export function dependencyAudit(
       continue;
     }
     if (!name) continue;
+    // An asset that a tsconfig path alias leads to, such as `@/assets/logo.svg`, belongs to the project.
+    if (dep.resolvedFile && isProjectAsset(dep.resolvedFile)) continue;
     // Skip self-references (package importing its own name via exports).
     if (owner.name && name === owner.name) continue;
     // Skip tsconfig path aliases resolving to analyzed in-repo files unless they name a workspace package or declared dep.
@@ -869,6 +879,10 @@ export function dependencyAudit(
       );
       const declaredHere = declaredRuntime(name) || m.devDependencies.has(name);
       if (!declaredHere) {
+        // `import type { MDXComponents } from 'mdx/types'` needs only `@types/mdx`.
+        const types = typesPackageFor(name);
+        const typesDeclared = declaredRuntime(types) || m.devDependencies.has(types) || declaredInRoot(types);
+        if (typesDeclared && sites.every((site) => site.typeOnly)) continue;
         const onlyNonProd = sites.every((site) => site.scope !== 'production' || site.typeOnly);
         if (!(onlyNonProd && declaredInRoot(name))) {
           unlisted.push({ name, sites });

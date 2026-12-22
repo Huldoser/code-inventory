@@ -472,3 +472,186 @@ it('names the same declarations whatever order the files come in', () => {
   expect(names(scanFiles({ 'a.ts': settings, 'b.ts': config('a') }))).toEqual(['settings']);
   expect(names(scanFiles({ 'z.ts': settings, 'b.ts': config('z') }))).toEqual(['settings']);
 });
+
+it('links optional interface members that first appear in a subclass', () => {
+  const inventory = scanFiles({
+    'a.ts': `interface Server { listen(): void; strict?(): boolean }
+abstract class Base implements Server { listen() {} }
+class Middle extends Base {}
+export class Express extends Middle { strict() { return true; } }
+export const boot = (server: Server) => server.strict?.();
+`,
+  });
+  expect(uses(inventory, 'strict')).toEqual(['call? method strict@4 <- 5']);
+});
+
+it('leaves out overrides that the object cannot have', () => {
+  const inventory = scanFiles({
+    'a.ts': `abstract class Transport { close() { this.done(); } done() {} }
+export class Polling extends Transport { done() {} }
+export class Socket extends Transport { stop() { this.done(); } }
+export class Child extends Socket { done() {} }
+class Mock extends Transport implements Socket { stop() {} done() {} }
+export const end = (socket: Socket | undefined) => socket?.done();
+export const all = (transport: Transport) => transport.done();
+`,
+  });
+  const [base, polling, child, mock] = [1, 2, 4, 5].map((line) => `method done@${line}`);
+  expect(uses(inventory, 'done')).toEqual([
+    ...[`call ${base} <- 1`, `call? ${polling} <- 1`, `call? ${child} <- 1`, `call? ${mock} <- 1`],
+    ...[`call ${base} <- 3`, `call? ${child} <- 3`, `call? ${mock} <- 3`],
+    ...[`call ${base} <- 6`, `call? ${child} <- 6`, `call? ${mock} <- 6`],
+    ...[`call ${base} <- 7`, `call? ${polling} <- 7`, `call? ${child} <- 7`, `call? ${mock} <- 7`],
+  ]);
+});
+
+it('keeps implementations by a class that stands in for a declared one', () => {
+  const inventory = scanFiles({
+    'types.ts': `export declare class CoreType { fetch(): void }
+export declare class AppType extends CoreType {}
+`,
+    'app.ts': `import type { AppType, CoreType } from './types';
+class Core implements CoreType { fetch() {} }
+export const App = (class App extends Core {}) as unknown as typeof AppType;
+export const serve = (app: AppType) => app.fetch();
+`,
+  });
+  expect(uses(inventory, 'fetch')).toEqual(['call? method fetch@2 <- 4']);
+});
+
+it('keeps overrides of classes whose base cannot be tied to a declaration', () => {
+  const inventory = scanFiles({
+    'a.ts': `class Base { run() {} }
+class Panel extends Base {}
+const mixin = <T extends new (...args: any[]) => object>(base: T) => class extends base {};
+export class Mixed extends mixin(Panel) { override run() {} }
+export const go = (panel: Panel) => panel.run();
+`,
+  });
+  expect(uses(inventory, 'run')).toEqual(['call method run@1 <- 5', 'call? method run@4 <- 5']);
+});
+
+it('follows functions in an object whose type makes up its keys', () => {
+  const inventory = scanFiles({
+    'a.ts': `const listeners: Record<'open' | 'close', () => void> = { open: () => {}, close() {} };
+export const start = () => listeners.open();
+export const stop = listeners.close;
+`,
+  });
+  expect(uses(inventory, 'open', 'close')).toEqual(['call? function open@1 <- 2', 'read? method close@1 <- 3']);
+});
+
+const commonJs = config.replace('"types":[]', '"types":[],"allowJs":true');
+
+it('follows functions that CommonJS modules assign', () => {
+  const inventory = scanFiles({
+    'tsconfig.json': commonJs,
+    'warn.js': 'module.exports = function warn(text) { return text; };\n',
+    'tools.js': `exports.load = function load() {};
+exports.pick = function first() {};
+exports.pick = function second() {};
+exports.idle = function idle() {};
+`,
+    'create.js': `function create() {}
+create.sync = function sync() {};
+exports = module.exports = create;
+`,
+    'use.js': `const warn = require('./warn');
+const tools = require('./tools');
+const create = require('./create');
+warn('a');
+tools.load();
+tools.pick();
+create();
+create.sync();
+`,
+  });
+  expect(codes(inventory)).toEqual([]);
+  const calls = uses(inventory, 'warn', 'load', 'first', 'second', 'create', 'sync').filter((use) =>
+    use.startsWith('call'),
+  );
+  expect(calls).toEqual([
+    'call function warn@1 <- 4',
+    'call function load@1 <- 5',
+    'call? function first@2 <- 6',
+    'call? function second@3 <- 6',
+    'call function create@1 <- 7',
+    'call function sync@2 <- 8',
+  ]);
+  expect(findingNames(inventory)).toEqual(['idle']);
+  expect(inventory.exports.filter((entry) => entry.name === 'export=').map((entry) => entry.file)).toEqual([
+    'create.js',
+    'warn.js',
+  ]);
+});
+
+it('finds the JavaScript behind a declaration file and keeps its types', () => {
+  const inventory = scanFiles({
+    'tsconfig.json': commonJs,
+    'comment.d.ts': `declare class Comment { constructor(text?: string); hello(): number; static of(): Comment }
+export = Comment;
+`,
+    'comment.js': `class Comment { constructor(text) {} hello() { return 1; } static of() { return new Comment(); } unused() {} }
+module.exports = Comment;
+`,
+    'api.d.ts': `import Comment = require('./comment');
+export interface Hooks { ready(): void }
+export function make(hooks: Hooks): Comment;
+`,
+    'api.js': `const Comment = require('./comment');
+exports.make = function make(hooks) { return new Comment(); };
+`,
+    'use.js': `const Comment = require('./comment');
+const { make } = require('./api');
+new Comment().hello();
+Comment.of();
+make({ ready() {} }).hello();
+`,
+  });
+  expect(codes(inventory)).toEqual([]);
+  const runs = uses(inventory, 'hello', 'of', 'make', 'constructor').filter((use) => /^(call|construct)/.test(use));
+  expect(runs.toSorted()).toEqual([
+    'call function make@2 <- 5',
+    'call method hello@1 <- 3',
+    'call method hello@1 <- 5',
+    'call method of@1 <- 4',
+    'construct constructor constructor@1 <- 1',
+    'construct constructor constructor@1 <- 2',
+    'construct constructor constructor@1 <- 3',
+  ]);
+  expect(findingNames(inventory)).toEqual(['unused']);
+  expect(inventory.modules.map((entry) => entry.resolvedFile)).not.toContain('comment.d.ts');
+});
+
+it('does not report interfaces that add to types from outside the project', () => {
+  const inventory = scanFiles({
+    'a.ts': `export {};
+declare global {
+  interface Array<T> { last(): T }
+  namespace NodeJS { interface ProcessEnv { KEY: string } }
+  interface Mine { a: 1 }
+}
+`,
+    'b.ts': `export {};
+declare module 'server' { interface Request { user: string } }
+declare module './c' { interface Local { b: 1 } }
+`,
+    'c.ts': 'export interface Local { a: 1 }\n',
+  });
+  expect(findingNames(inventory).toSorted()).toEqual(['Local', 'Local', 'Mine']);
+});
+
+it('resolves imports through baseUrl, which TypeScript 7 no longer reads', () => {
+  const inventory = scanFiles({
+    'tsconfig.json':
+      '{"compilerOptions":{"module":"ESNext","moduleResolution":"Bundler","types":[],"noEmit":true,"baseUrl":"src","paths":{"~/*":["lib/*"]}}}',
+    'src/main.ts': "import { a } from 'lib/a';\nimport { b } from '~/b';\na();\nb();\n",
+    'src/lib/a.ts': 'export const a = () => 1;\n',
+    'src/lib/b.ts': 'export const b = () => 1;\n',
+  });
+  expect(inventory.diagnostics).toEqual([]);
+  expect(uses(inventory, 'a', 'b').filter((use) => use.startsWith('call'))).toEqual([
+    'call function a@1 <- 3',
+    'call function b@1 <- 4',
+  ]);
+});

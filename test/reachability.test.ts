@@ -553,3 +553,20 @@ it('normalizes Windows backslash separators in entry file paths', () => {
   expect(cliRes.stderr).toBe('');
   expect(JSON.parse(cliRes.stdout)).toEqual(expected);
 });
+
+it('starts --entry-exports from the function a CommonJS module exports', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'reachability-commonjs-'));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, 'package.json'), '{"name":"lib","main":"index.js"}');
+  writeFileSync(
+    join(directory, 'index.js'),
+    "const { help } = require('./help');\nfunction create() { return help(); }\nmodule.exports = create;\n",
+  );
+  writeFileSync(
+    join(directory, 'help.js'),
+    'function help() { return 1; }\nfunction idle() {}\nmodule.exports = { help, idle };\n',
+  );
+  const paths = reachability(scan(directory), ['index.js'], { entryExports: true });
+  const reached = paths.declarations.filter((item) => item.status === 'reachable').map((item) => item.name);
+  expect(reached.toSorted()).toEqual(['create', 'help']);
+});

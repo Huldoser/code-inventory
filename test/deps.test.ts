@@ -144,4 +144,29 @@ describe('static dependency audit (--deps)', () => {
     expect(mcpPayload.kind).toBe('dependency-audit');
     expect(mcpPayload.packages).toHaveLength(3);
   });
+
+  it('accepts aliased assets and type-only imports that have an @types package', () => {
+    const root = makeTempProject({
+      'tsconfig.json':
+        '{"compilerOptions":{"module":"ESNext","moduleResolution":"Bundler","noEmit":true,"types":[],"paths":{"@/*":["./src/*"]}}}',
+      'package.json': '{"name":"site","devDependencies":{"@types/mdx":"2.0.13","@types/estree":"1.0.0"}}',
+      'src/assets/logo.svg': '<svg/>',
+      'src/main.ts': [
+        "import logo from '@/assets/logo.svg?url';",
+        "import missing from '@/assets/missing.svg';",
+        "import type { MDXComponents } from 'mdx/types';",
+        "import { parse } from 'estree';",
+        'export const main = (components: MDXComponents) => [logo, missing, components, parse];',
+        '',
+      ].join('\n'),
+    });
+    const inventory = scan(root);
+    expect(inventory.modules.map((entry) => entry.resolvedFile)).toEqual(['src/assets/logo.svg', null, null, null]);
+    const unresolved = inventory.diagnostics.filter((entry) => entry.code === 'unresolved-module');
+    expect(unresolved.map((entry) => entry.location?.line)).toEqual([2, 3, 4]);
+    expect(dependencyAudit(root, inventory).packages[0]!.unlisted.map((entry) => entry.name)).toEqual([
+      '@/assets',
+      'estree',
+    ]);
+  });
 });

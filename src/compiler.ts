@@ -4,6 +4,7 @@ import {
   IndexKind,
   ModuleKind,
   SymbolFlags,
+  TypeFlags,
   flattenDiagnosticMessage,
   type AnyAPIRequestGenerator,
   type Checker,
@@ -29,6 +30,7 @@ import {
   type BindingElement,
   type ClassLikeDeclaration,
   type Declaration,
+  type BinaryExpression,
   type ElementAccessExpression,
   type Expression,
   type HeritageClause,
@@ -39,6 +41,7 @@ import {
   type NodeArray,
   type ObjectLiteralExpression,
   type ParameterDeclaration,
+  type PropertyAccessExpression,
   type ShorthandPropertyAssignment,
   type SourceFile,
   type Statement,
@@ -156,6 +159,7 @@ const aliasDeclarationKinds = new Set<SyntaxKind>([
   SyntaxKind.PropertyAssignment,
   SyntaxKind.PropertyDeclaration,
   SyntaxKind.ShorthandPropertyAssignment,
+  SyntaxKind.BinaryExpression,
 ]);
 
 /** Members that JavaScript itself calls, such as when a value is converted to a string or iterated. */
@@ -189,6 +193,8 @@ interface Target {
   symbol: CodeSymbol;
   possible: boolean;
   accessor: boolean;
+  /** The ID of the class whose member overrides or implements the one that the code names. */
+  owner?: string | undefined;
 }
 
 function isStringLiteralLike(node: Node): node is StringLiteralLikeNode {
@@ -420,55 +426,59 @@ function resolveSfcModuleName(
     return undefined;
   }
 
-  const paths = options.paths;
-  const { baseUrl, pathsBasePath } = options as CompilerOptions & { baseUrl?: string; pathsBasePath?: string };
-  const pathsBase = baseUrl ?? pathsBasePath ?? (project.path ? dirname(project.path) : root);
-
-  if (paths) {
-    const exact = paths[moduleName];
-    if (exact) {
-      for (const target of exact) {
-        const candidate = normalizePath(resolve(pathsBase, target));
-        const found = sfcByRealPath.get(candidate);
-        if (found) return { resolvedFileName: found.virtualPath };
-      }
-    }
-    const wildcardKeys = Object.keys(paths)
-      .filter((key) => {
-        const first = key.indexOf('*');
-        return first !== -1 && key.indexOf('*', first + 1) === -1;
-      })
-      .sort((a, b) => b.indexOf('*') - a.indexOf('*') || compare(a, b));
-    for (const key of wildcardKeys) {
-      const star = key.indexOf('*');
-      const prefix = key.slice(0, star);
-      const suffix = key.slice(star + 1);
-      if (
-        moduleName.length >= prefix.length + suffix.length &&
-        moduleName.startsWith(prefix) &&
-        moduleName.endsWith(suffix)
-      ) {
-        const matched = moduleName.slice(prefix.length, moduleName.length - suffix.length);
-        for (const target of paths[key] ?? []) {
-          const targetStar = target.indexOf('*');
-          if (targetStar !== -1 && target.indexOf('*', targetStar + 1) !== -1) continue;
-          const substituted =
-            targetStar === -1 ? target : target.slice(0, targetStar) + matched + target.slice(targetStar + 1);
-          const candidate = normalizePath(resolve(pathsBase, substituted));
-          const found = sfcByRealPath.get(candidate);
-          if (found) return { resolvedFileName: found.virtualPath };
-        }
-      }
-    }
-  }
-
-  if (baseUrl) {
-    const candidate = normalizePath(resolve(baseUrl, moduleName));
+  for (const candidate of aliasedPaths(moduleName, options, project, root)) {
     const found = sfcByRealPath.get(candidate);
     if (found) return { resolvedFileName: found.virtualPath };
   }
-
   return undefined;
+}
+
+/** The files that a module name can stand for according to `paths` in the project's configuration, best match first. */
+function* aliasedPaths(
+  moduleName: string,
+  options: CompilerOptions,
+  project: Project,
+  root: string,
+): Generator<string, void> {
+  const paths = options.paths ?? {};
+  const { pathsBasePath } = options as CompilerOptions & { pathsBasePath?: string };
+  const base = pathsBasePath ?? (project.path ? dirname(project.path) : root);
+  for (const target of paths[moduleName] ?? []) yield normalizePath(resolve(base, target));
+  const wildcardKeys = Object.keys(paths)
+    .filter((key) => key.split('*').length === 2)
+    .sort((a, b) => b.indexOf('*') - a.indexOf('*') || compare(a, b));
+  for (const key of wildcardKeys) {
+    const [prefix, suffix] = key.split('*') as [string, string];
+    if (
+      moduleName.length < prefix.length + suffix.length ||
+      !moduleName.startsWith(prefix) ||
+      !moduleName.endsWith(suffix)
+    )
+      continue;
+    const matched = moduleName.slice(prefix.length, moduleName.length - suffix.length);
+    for (const target of paths[key] ?? []) {
+      if (target.split('*').length <= 2)
+        yield normalizePath(
+          resolve(
+            base,
+            target.replace('*', () => matched),
+          ),
+        );
+    }
+  }
+}
+
+/** TypeScript 7 removed `baseUrl`, which projects on older versions still use. `paths` can say the same. */
+function withoutBaseUrl(options: CompilerOptions): CompilerOptions {
+  const { baseUrl, ...rest } = options as CompilerOptions & { baseUrl?: string };
+  if (!baseUrl) return options;
+  const paths = Object.fromEntries(
+    Object.entries(options.paths ?? {}).map(([key, targets]) => [
+      key,
+      targets.map((target) => normalizePath(resolve(baseUrl, target))),
+    ]),
+  );
+  return { ...rest, paths: { ...paths, '*': [...(paths['*'] ?? []), `${normalizePath(baseUrl)}/*`] } };
 }
 
 interface PreparedProject {
@@ -591,6 +601,7 @@ function runScan(
 
   // Identify analyzed JS files that have a sibling .d.ts/.d.mts/.d.cts declaration file.
   const jsWithAdjacentDeclaration = new Set<string>();
+  const jsByDeclaration = new Map<string, string>();
   const eligibleSfcFiles: string[] = [];
   for (const file of eligible) {
     if (isSfcFile(file)) {
@@ -601,7 +612,9 @@ function runScan(
     const declExt = javascriptDeclarations.get(ext);
     if (!declExt) continue;
     const declPath = file.slice(0, -ext.length) + declExt;
-    if (existsSync(declPath)) jsWithAdjacentDeclaration.add(file);
+    if (!existsSync(declPath)) continue;
+    jsWithAdjacentDeclaration.add(file);
+    if (!jsByDeclaration.has(declPath)) jsByDeclaration.set(declPath, file);
   }
 
   // Extract script blocks from eligible SFC files only when SFC files are present (zero overhead otherwise).
@@ -642,7 +655,7 @@ function runScan(
       state.projectConfigHashes.set(projectKey, configInputsHash);
     }
     const options: CompilerOptions = {
-      ...project.options,
+      ...withoutBaseUrl(project.options),
       noEmit: true,
       allowJs: true,
       checkJs: false,
@@ -865,6 +878,10 @@ function runScan(
         implementations: new Map(),
         reassigned: new Set(),
         external: new Set(),
+        bases: new Map(),
+        superclasses: new Map(),
+        unknownBases: new Set(),
+        relatives: new Map(),
         augmentations: new Map(),
         accessors: new Map(),
         recorded: new Map(),
@@ -885,6 +902,7 @@ function runScan(
           toRealPath,
           toPortableRealPath,
           jsWithAdjacentDeclaration,
+          jsByDeclaration,
           analyzed,
           rules,
           skipTypecheck,
@@ -1022,6 +1040,8 @@ function runScan(
 interface Member {
   read: CodeSymbol | undefined;
   write: CodeSymbol | undefined;
+  /** The ID of the class that declares the member. */
+  owner: string | undefined;
 }
 
 /**
@@ -1054,6 +1074,14 @@ interface SharedMembers {
   reassigned: Set<string>;
   /** IDs of members that code outside the analyzed source calls, found by any project. */
   external: Set<string>;
+  /** The classes and interfaces that each class or interface extends or implements, by ID. */
+  bases: Map<string, Set<string>>;
+  /** The class that each class extends, by ID. */
+  superclasses: Map<string, string>;
+  /** IDs of classes and interfaces with a base that can't be tied to a declaration, such as `extends Mixin(Base)`. */
+  unknownBases: Set<string>;
+  /** For each class, those that one of its instances can also belong to. */
+  relatives: Map<string, Set<string>>;
   /** Interfaces that another project merges into the interface with this ID, as in a module augmentation. */
   augmentations: Map<string, CodeSymbol[]>;
   /** Getters and setters by symbol ID. */
@@ -1073,6 +1101,8 @@ interface AnalysisContext {
   toRealPath(fileName: string): string;
   toPortableRealPath(fileName: string): string;
   jsWithAdjacentDeclaration: Set<string>;
+  /** The JavaScript file that each of those declaration files describes. */
+  jsByDeclaration: Map<string, string>;
   analyzed: Set<string>;
   rules: ReturnType<typeof fileRules>;
   skipTypecheck: boolean;
@@ -1097,6 +1127,7 @@ function analyze(
     toRealPath,
     toPortableRealPath,
     jsWithAdjacentDeclaration,
+    jsByDeclaration,
     analyzed,
     rules,
     skipTypecheck,
@@ -1186,7 +1217,18 @@ function analyze(
     }
   }
 
+  /** What a declaration in `codec.d.ts` stands for in the `codec.js` next to it. */
+  const describedSymbols = new Map<TSSymbol, TSSymbol>();
+  /** The same for members of interfaces, which other objects can implement too. */
+  const describedMembers: { property: TSSymbol; member: TSSymbol }[] = [];
+
+  /** The symbol behind imports and other aliases, in JavaScript code rather than in its declaration file. */
   function canonical(symbol: TSSymbol | undefined): TSSymbol | undefined {
+    const actual = withoutAlias(symbol);
+    return actual && (describedSymbols.get(actual) ?? actual);
+  }
+
+  function withoutAlias(symbol: TSSymbol | undefined): TSSymbol | undefined {
     if (!symbol) return undefined;
     if (!(symbol.flags & SymbolFlags.Alias)) return symbol;
     if (canonicalCache.has(symbol)) return canonicalCache.get(symbol);
@@ -1194,6 +1236,78 @@ function analyze(
     const resolved = checker.isUnknownSymbol(aliased) ? undefined : aliased;
     canonicalCache.set(symbol, resolved);
     return resolved;
+  }
+
+  /**
+   * Match the exports of `codec.d.ts`, and the members of its classes, to those of `codec.js` by name. Imports find the
+   * declaration file, which has the better types, but the code that runs is in the JavaScript file.
+   */
+  function matchDeclarationFiles(): void {
+    if (!jsByDeclaration.size) return;
+    const files = new Map(program.getSourceFileNames().map((fileName) => [toRealPath(fileName), fileName]));
+    const pairs = [...jsByDeclaration].flatMap(([declarationPath, jsPath]) => {
+      const declaration = files.get(declarationPath);
+      const js = files.get(jsPath);
+      return declaration && js ? [{ declaration, js }] : [];
+    });
+    if (!pairs.length) return;
+    const modules = checker.getSymbolOfSourceFile(pairs.flatMap(({ declaration, js }) => [declaration, js]));
+    const exported = runBatch(
+      api,
+      modules.flatMap((symbol) => (symbol ? [symbol.getExports.gen()] : [])),
+    );
+    const tables = modules.map((symbol) => (symbol ? exported.shift()! : undefined));
+    batchCanonical(tables.flatMap((table) => [...(table?.values() ?? [])]));
+    const matched: { described: TSSymbol; actual: TSSymbol }[] = [];
+    for (let i = 0; i < pairs.length; i++) {
+      const described = tables[2 * i];
+      const actual = tables[2 * i + 1];
+      if (!described || !actual) continue;
+      for (const [name, symbol] of described) {
+        // `export default create` can describe `module.exports = create`.
+        const other = actual.get(name) ?? (name === 'default' ? actual.get('export=' as __String) : undefined);
+        const from = withoutAlias(symbol);
+        const to = withoutAlias(other);
+        if (!from || !to || from === to || describedSymbols.has(from)) continue;
+        if (from.declarations.some((handle) => sourcePathKeys.has(handle.path))) continue;
+        describedSymbols.set(from, to);
+        matched.push({ described: from, actual: to });
+      }
+    }
+    matchMembers(matched);
+  }
+
+  function matchMembers(matched: readonly { described: TSSymbol; actual: TSSymbol }[]): void {
+    if (!matched.length) return;
+    const types = checker.getTypeOfSymbol(matched.flatMap(({ described, actual }) => [described, actual]));
+    const prototypes = runBatch(
+      api,
+      types.map((type) => checker.getPropertyOfType.gen(type, 'prototype')),
+    );
+    const instances = types.flatMap((_, i) => {
+      const prototype = prototypes[i % 2 ? i - 1 : i] && prototypes[i % 2 ? i : i + 1] ? prototypes[i] : undefined;
+      return prototype ? [prototype] : [];
+    });
+    const all = [...types, ...(instances.length ? checker.getTypeOfSymbol(instances) : [])];
+    const properties = runBatch(
+      api,
+      all.map((type) => checker.getPropertiesOfType.gen(type)),
+    );
+    for (let i = 0; i < all.length; i += 2) {
+      const actual = new Map(properties[i + 1]!.map((property) => [property.name, property]));
+      for (const property of properties[i]!) {
+        const member = actual.get(property.name);
+        if (!member || member === property || property.name === 'prototype' || describedSymbols.has(property)) continue;
+        if (!property.declarations.length || property.declarations.some((handle) => sourcePathKeys.has(handle.path)))
+          continue;
+        if (!member.declarations.some((handle) => sourcePathKeys.has(handle.path))) continue;
+        const shareable = property.declarations.some(
+          ({ kind }) => kind === SyntaxKind.PropertySignature || kind === SyntaxKind.MethodSignature,
+        );
+        if (shareable) describedMembers.push({ property, member });
+        else describedSymbols.set(property, member);
+      }
+    }
   }
 
   function location(node: Node): Location {
@@ -1295,6 +1409,8 @@ function analyze(
     return undefined;
   }
 
+  matchDeclarationFiles();
+
   // Phase 2: Local AST Pass 1 — Collect Declarations, then batch-resolve declaration symbols.
   const pendingDeclBindings: { node: Node; symbol: CodeSymbol; isNamespace: boolean }[] = [];
   const mutableFunctions: { name: Node; source: SourceFile; location: Location; ownedHere: boolean }[] = [];
@@ -1363,8 +1479,10 @@ function analyze(
   for (const entry of pendingDeclBindings) {
     const compilerSymbol = getCachedSymbolAtLocation(entry.node);
     if (!compilerSymbol) continue;
-    if (entry.symbol.kind === 'interface' && owned.length < sources.length)
-      collectAugmentation(compilerSymbol, entry.symbol);
+    if (entry.symbol.kind === 'interface') {
+      if (owned.length < sources.length) collectAugmentation(compilerSymbol, entry.symbol);
+      if (extendsOutsideType(entry.node, compilerSymbol)) entry.symbol.externalContract = true;
+    }
     // Preserve merged primary declarations (function, class, enum) when a namespace merges with them.
     const primary = bySymbol.get(compilerSymbol);
     if (entry.isNamespace && primary && !isTypeOnly(primary)) continue;
@@ -1373,6 +1491,25 @@ function analyze(
     bySymbol.set(compilerSymbol, entry.symbol);
   }
   const reassigned = collectReassignedFunctions();
+
+  /** Tell whether an interface adds members to one that a package or the platform declares, such as `Window`. */
+  function extendsOutsideType(name: Node, symbol: TSSymbol): boolean {
+    if (symbol.declarations.some((handle) => !sourcePathKeys.has(handle.path))) return true;
+    // Without the package, nothing says whether `declare module 'package'` adds to an interface or declares one.
+    return symbol.declarations.length === 1 && isInPackageModule(name);
+  }
+
+  /** Tell whether a node is inside `declare module 'package'`, or a namespace such as `NodeJS` in `declare global`. */
+  function isInPackageModule(node: Node): boolean {
+    let inNamespace = false;
+    for (let current: Node | undefined = node; current; current = current.parent) {
+      if (!isModuleDeclaration(current)) continue;
+      if (isStringLiteral(current.name)) return !/^\.{0,2}\//.test(current.name.text);
+      if (isGlobalAugmentation(current)) return inNamespace;
+      inNamespace = true;
+    }
+    return false;
+  }
 
   /** Remember an interface that merges with one another project owns, which doesn't see it. */
   function collectAugmentation(symbol: TSSymbol, augmentation: CodeSymbol): void {
@@ -1575,6 +1712,16 @@ function analyze(
     return !isTypeOnly(declaration) && declaration.kind !== 'namespace';
   }
 
+  /** The value that declares a property in JavaScript, as in `module.exports = function () {}` or `parse.sync = parseSync`. */
+  function assignedValue(declaration: Node): Expression | undefined {
+    if (!isBinaryExpression(declaration) || declaration.operatorToken.kind !== SyntaxKind.EqualsToken) return undefined;
+    let value = unwrap(declaration.right);
+    // `exports = module.exports = create`
+    while (isBinaryExpression(value) && value.operatorToken.kind === SyntaxKind.EqualsToken)
+      value = unwrap(value.right);
+    return value;
+  }
+
   /** The function, method or accessor that a class or object member runs for this kind of access. */
   function memberTarget(declaration: Node, access: Access): CodeSymbol | undefined {
     if (isGetAccessorDeclaration(declaration)) return access === 'write' ? undefined : byNode.get(declaration);
@@ -1582,7 +1729,8 @@ function analyze(
     if (isMethodDeclaration(declaration)) return byNode.get(declaration);
     if ((isPropertyDeclaration(declaration) || isPropertyAssignment(declaration)) && declaration.initializer)
       return byNode.get(unwrap(declaration.initializer));
-    return undefined;
+    const assigned = assignedValue(declaration);
+    return assigned && byNode.get(assigned);
   }
 
   /** The symbol a member takes its value from, as in `{ save }`, `{ save: saveUser }` or `const { save } = api`. */
@@ -1595,6 +1743,12 @@ function analyze(
     if ((isPropertyDeclaration(declaration) || isPropertyAssignment(declaration)) && declaration.initializer) {
       const value = unwrap(declaration.initializer);
       return isIdentifier(value) || isPropertyAccessExpression(value) ? getCachedSymbolAtLocation(value) : undefined;
+    }
+    const assigned = assignedValue(declaration);
+    if (assigned) {
+      return isIdentifier(assigned) || isPropertyAccessExpression(assigned)
+        ? getCachedSymbolAtLocation(assigned)
+        : undefined;
     }
     return isBindingElement(declaration) ? bindingProperty(declaration) : undefined;
   }
@@ -1635,6 +1789,9 @@ function analyze(
     );
   }
 
+  /** Members of literals whose type makes up its properties, as `Record<'open' | 'close', Handler>` does. */
+  const undeclared = new Map<TSSymbol, Member[]>();
+
   /** Link a member to the one it implements. Returns false when `property` is only the member itself. */
   function addImplementation(property: TSSymbol | undefined, member: Node): boolean {
     if (!property) return true;
@@ -1643,6 +1800,12 @@ function analyze(
     const held = named && callableKinds.has(named.kind) ? named : undefined;
     const read = memberTarget(member, 'read') ?? held;
     const write = memberTarget(member, 'write') ?? held;
+    const { parent } = member;
+    const owner = isClassDeclaration(parent) || isClassExpression(parent) ? byNode.get(parent)?.id : undefined;
+    if (!property.declarations.length) {
+      undeclared.set(property, [...(undeclared.get(property) ?? []), { read, write, owner }]);
+      return true;
+    }
     let linked = false;
     for (const handle of property.declarations) {
       const inSource = sourcePathKeys.has(handle.path);
@@ -1656,7 +1819,7 @@ function analyze(
       linked = true;
       const key = memberKey(base);
       const members = shared.implementations.get(key) ?? new Map<string, Member>();
-      shared.implementations.set(key, members.set(memberKey(member), { read, write }));
+      shared.implementations.set(key, members.set(memberKey(member), { read, write, owner }));
     }
     return linked;
   }
@@ -1806,6 +1969,7 @@ function analyze(
     const queries: { type: Type; name: string; member: Node }[] = [];
     const heritageTypes = heritageNodes.length ? checker.getTypeAtLocation(heritageNodes) : [];
     const inherited: { base: Node; type: Type; own: Set<string> }[] = [];
+    const optional: { node: Node; members: readonly Node[] }[] = [];
     for (let i = 0; i < heritageNodes.length; i++) {
       const heritage = heritageNodes[i]!;
       const type = heritageTypes[i]!;
@@ -1815,6 +1979,7 @@ function analyze(
       // The class in `class Db { … } interface Db extends Store {}` implements `Store`.
       const owners = isInterfaceDeclaration(parent) ? [parent, ...mergedClasses(parent)] : [parent];
       for (const owner of owners) {
+        addBases(byNode.get(owner)?.id, type, owner === parent && clause.token === SyntaxKind.ExtendsKeyword);
         const own = new Set<string>();
         for (const member of owner.members) {
           const name = nameOf(member);
@@ -1829,9 +1994,31 @@ function analyze(
         // In `class A extends Base implements I`, members of `Base` can implement `I`.
         const base = isInterfaceDeclaration(owner) ? undefined : baseTypeNode(owner);
         if (base && base !== heritage) inherited.push({ base, type, own });
+        // In `class A extends Base`, members of `A` can implement optional ones of an interface that `Base` implements.
+        if (base && base === heritage && !isInterfaceDeclaration(owner)) {
+          for (const node of implementedAbove(owner)) {
+            const members = owner.members.filter((member) => !hasModifier(member, SyntaxKind.StaticKeyword));
+            optional.push({ node, members });
+          }
+        }
       }
     }
+    if (optional.length) {
+      const types = checker.getTypeAtLocation(optional.map(({ node }) => node));
+      optional.forEach(({ members }, i) => {
+        for (const member of members) {
+          const name = nameOf(member);
+          if (name !== undefined) queries.push({ type: types[i]!, name, member });
+        }
+      });
+    }
     linkMembers(queries);
+    for (const { property, member } of describedMembers) {
+      for (const handle of member.declarations) {
+        const declaration = sourcePathKeys.has(handle.path) ? handle.resolve() : undefined;
+        if (declaration) addImplementation(property, declaration);
+      }
+    }
 
     const literals = functionLiterals.filter((node) => isObjectLiteralExpression(node));
     const contexts = runBatch(
@@ -1862,6 +2049,42 @@ function analyze(
           if (member) addImplementation(missing[k], member);
         }
       }
+    }
+  }
+
+  /** The types that the classes above `node` say they implement. */
+  function implementedAbove(node: ClassLikeDeclaration): Node[] {
+    const found: Node[] = [];
+    const seen = new Set<string>();
+    for (let base = baseClass(node); base && !seen.has(base.id);) {
+      seen.add(base.id);
+      const above = classNodes.get(base.id);
+      if (!above) break;
+      for (const clause of above.heritageClauses ?? []) {
+        if (clause.token === SyntaxKind.ImplementsKeyword) found.push(...clause.types);
+      }
+      base = baseClass(above);
+    }
+    return found;
+  }
+
+  /** Remember that the class or interface with this ID extends or implements `type`. */
+  function addBases(id: string | undefined, type: Type, extending: boolean): void {
+    if (!id) return;
+    const symbol = type.getSymbol();
+    if (!symbol || !(symbol.flags & (SymbolFlags.Class | SymbolFlags.Interface))) {
+      shared.unknownBases.add(id);
+      return;
+    }
+    const bases = shared.bases.get(id) ?? new Set<string>();
+    shared.bases.set(id, bases);
+    for (const handle of symbol.declarations) {
+      const declaration = sourcePathKeys.has(handle.path) ? handle.resolve() : undefined;
+      const base = declaration && byNode.get(declaration);
+      if (base) {
+        bases.add(base.id);
+        if (extending && base.kind === 'class') shared.superclasses.set(id, base.id);
+      } else if (isOwnDeclarationFile(handle.path)) shared.unknownBases.add(id);
     }
   }
 
@@ -1901,6 +2124,7 @@ function analyze(
     // Targets by ID, because every project makes its own objects for the declarations it reads.
     const certain = new Map<string, CodeSymbol>();
     const possible = new Map<string, CodeSymbol>();
+    const ownersById = new Map<string, string | undefined>();
     const add = (targets: Map<string, CodeSymbol>, target: CodeSymbol | undefined): void => {
       if (target && !certain.has(target.id)) targets.set(target.id, target);
     };
@@ -1937,6 +2161,13 @@ function analyze(
     }
     if (bound.length) return bound;
     for (const member of members) add(isReassignedMember(member) ? possible : certain, memberTarget(member, access));
+    if (actual.declarations.length > 1 || isInstanceProperty(actual)) {
+      for (const target of assignedTargets(actual)) add(possible, target);
+    }
+    for (const { read, write } of undeclared.get(actual) ?? []) {
+      if (access !== 'write') add(possible, read);
+      if (access !== 'read') add(possible, write);
+    }
     // Every declaration of a merged interface contributes to the type a reference names.
     if (interfaces.length > 1 && interfaces.length === actual.declarations.length) {
       for (const declaration of interfaces) add(certain, declaration);
@@ -1953,8 +2184,11 @@ function analyze(
         for (const [derivedKey, derived] of shared.implementations.get(key) ?? []) {
           if (seen.has(derivedKey)) continue;
           seen.add(derivedKey);
-          if (access !== 'write') add(possible, derived.read);
-          if (access !== 'read') add(possible, derived.write);
+          for (const target of [access !== 'write' && derived.read, access !== 'read' && derived.write]) {
+            if (!target) continue;
+            add(possible, target);
+            ownersById.set(target.id, derived.owner);
+          }
         }
       }
     }
@@ -1967,8 +2201,125 @@ function analyze(
     };
     return [
       ...Array.from(certain.values(), (target) => ({ symbol: target, possible: ambiguous(target) })),
-      ...Array.from(possible.values(), (target) => ({ symbol: target, possible: true })),
+      ...Array.from(possible.values(), (target) => ({
+        symbol: target,
+        possible: true,
+        owner: ownersById.get(target.id),
+      })),
     ].map((target) => ({ ...target, accessor: shared.accessors.has(target.symbol.id) }));
+  }
+
+  /** Every function that JavaScript code assigns to a property, as in `exports.load = a` followed by `exports.load = b`. */
+  function assignedTargets(symbol: TSSymbol): CodeSymbol[] {
+    return symbol.declarations.flatMap((handle) => {
+      if (handle.kind !== SyntaxKind.BinaryExpression || !sourcePathKeys.has(handle.path)) return [];
+      const value = assignedValue(handle.resolve()!);
+      const target = value && resolveExpression(value);
+      return target && callableKinds.has(target.kind) ? [target] : [];
+    });
+  }
+
+  /** Tell whether JavaScript code declares a property as `this.load = …`, which a subclass can assign too. */
+  function isInstanceProperty(symbol: TSSymbol): boolean {
+    return symbol.declarations.some((handle) => {
+      if (handle.kind !== SyntaxKind.BinaryExpression || !sourcePathKeys.has(handle.path)) return false;
+      const { left } = handle.resolve() as BinaryExpression;
+      return isPropertyAccessExpression(left) && left.expression.kind === SyntaxKind.ThisKeyword;
+    });
+  }
+
+  const receivers = new Map<Node, string[]>();
+
+  /**
+   * Find the classes that the objects in `box.open()` can belong to, where an override of `open` could run. Only some
+   * overrides can: a `Lid` that inherits `open` from `Part` never runs the one of `Handle`, another subclass of `Part`.
+   */
+  function collectReceivers(): void {
+    const accesses = memberAccesses.filter((node) => {
+      if (hasFixedReceiver(node)) return false;
+      const name = isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+      const symbol = isPropertyAccessExpression(node) ? getCachedSymbolAtLocation(node.name) : symbolOfExpression(node);
+      return cachedTargetsOf(symbol, accessOf(name), true).some((target) => target.owner);
+    });
+    if (!accesses.length) return;
+    const types = checker.getTypeAtLocation(accesses.map((node) => node.expression));
+    // The type of `this` is a type parameter that the class constrains.
+    const constraints = runBatch(
+      api,
+      types.map((type) => checker.getBaseConstraintOfType.gen(type)),
+    );
+    accesses.forEach((node, i) => {
+      const type = constraints[i] ?? types[i]!;
+      const ids: string[] = [];
+      for (const part of type.isUnionType() ? type.getTypes() : [type]) {
+        if (part.flags & (TypeFlags.Undefined | TypeFlags.Null)) continue;
+        const symbol = part.getSymbol();
+        const found = declarationsOf(symbol, SymbolFlags.Class).find((target) => target.kind === 'class');
+        if (!found) return;
+        ids.push(found.id);
+      }
+      if (ids.length) receivers.set(node, ids);
+    });
+  }
+
+  const reachable = new Map<string, Map<Target[], Target[]>>();
+
+  /** Leave out the overrides that the object in a member access can't have. */
+  function withReceiver(targets: Target[], access: Node): Target[] {
+    const classes = receivers.get(access);
+    if (!classes) return targets;
+    const key = classes.join(' ');
+    const lists = reachable.get(key) ?? new Map<Target[], Target[]>();
+    reachable.set(key, lists);
+    const known = lists.get(targets);
+    if (known) return known;
+    const result = targets.filter(({ owner }) => !owner || classes.some((id) => canRun(id, owner)));
+    lists.set(targets, result);
+    return result;
+  }
+
+  /**
+   * Tell whether an object typed as class `id` can run a member of class `owner`. Only two branches of one class tree
+   * rule each other out. A class from elsewhere can stand in for `id` when its members fit.
+   */
+  function canRun(id: string, owner: string): boolean {
+    if (relativesOf(id).has(owner) || rootOf(id) !== rootOf(owner)) return true;
+    return [...basesOf(owner)].some((base) => shared.unknownBases.has(base));
+  }
+
+  /** The class at the top of the tree that a class extends, by ID. */
+  function rootOf(id: string): string {
+    const seen = new Set<string>();
+    for (let next: string | undefined = id; next && !seen.has(next); next = shared.superclasses.get(next)) {
+      seen.add(next);
+      id = next;
+    }
+    return id;
+  }
+
+  const basesById = new Map<string, Set<string>>();
+
+  /** A class or interface and everything it extends or implements, by ID. */
+  function basesOf(id: string): Set<string> {
+    const known = basesById.get(id);
+    if (known) return known;
+    const found = new Set([id]);
+    for (const next of found) for (const base of shared.bases.get(next) ?? []) found.add(base);
+    basesById.set(id, found);
+    return found;
+  }
+
+  /** The classes that an instance of this class or of a subclass also belongs to, by ID. */
+  function relativesOf(id: string): Set<string> {
+    const known = shared.relatives.get(id);
+    if (known) return known;
+    const found = new Set(basesOf(id));
+    for (const derived of shared.bases.keys()) {
+      const bases = basesOf(derived);
+      if (bases.has(id)) for (const base of bases) found.add(base);
+    }
+    shared.relatives.set(id, found);
+    return found;
   }
 
   /** The interfaces and type aliases among a symbol's declarations, which can merge with a class, function or const. */
@@ -2073,7 +2424,7 @@ function analyze(
         ? [{ symbol: literal, possible: false, accessor: false }]
         : callee.kind === SyntaxKind.SuperKeyword
           ? superConstructor(callee)
-          : cachedTargetsOf(symbolOfExpression(callee), 'read', !hasFixedReceiver(callee));
+          : withReceiver(cachedTargetsOf(symbolOfExpression(callee), 'read', !hasFixedReceiver(callee)), callee);
       if (targets.some((target) => target.accessor)) targets = targets.filter((target) => !target.accessor);
       callTargetCache.set(callee, targets);
     }
@@ -2136,32 +2487,39 @@ function analyze(
     }
   }
   const exportsByModuleSymbol = new Map<TSSymbol, readonly TSSymbol[]>();
+  /** What `module.exports = …` and `export = …` assign, by module. */
+  const exportEqualsByModuleSymbol = new Map<TSSymbol, TSSymbol>();
   if (validModuleSymbols.length) {
     const exportLists = runBatch(
       api,
       validModuleSymbols.map((sym) => checker.getExportsOfModule.gen(sym)),
     );
     const allExported: TSSymbol[] = [];
-    const cjsFallbackSources: { source: SourceFile; sym: TSSymbol }[] = [];
+    const singleExportModules: TSSymbol[] = [];
     for (let i = 0; i < validModuleSymbols.length; i++) {
       const sym = validModuleSymbols[i]!;
       const list = exportLists[i] ?? [];
       exportsByModuleSymbol.set(sym, list);
       allExported.push(...list);
-      if (!list.length) {
-        const src = sources.find((s) => moduleSymbolBySource.get(s) === sym);
-        if (src?.commonJsModuleIndicator) cjsFallbackSources.push({ source: src, sym });
-      }
     }
-    if (cjsFallbackSources.length) {
+    for (const source of sources) {
+      const sym = moduleSymbolBySource.get(source);
+      const single = source.statements.some((node) => isExportAssignment(node) && node.isExportEquals);
+      if (sym && (single || source.commonJsModuleIndicator)) singleExportModules.push(sym);
+    }
+    if (singleExportModules.length) {
       const exportMaps = runBatch(
         api,
-        cjsFallbackSources.map(({ sym }) => sym.getExports.gen()),
+        singleExportModules.map((sym) => sym.getExports.gen()),
       );
       const exportEqualsEntries: { sym: TSSymbol; exportEquals: TSSymbol }[] = [];
-      for (let i = 0; i < cjsFallbackSources.length; i++) {
+      for (let i = 0; i < singleExportModules.length; i++) {
+        const sym = singleExportModules[i]!;
         const expEq = exportMaps[i]?.get('export=' as __String);
-        if (expEq) exportEqualsEntries.push({ sym: cjsFallbackSources[i]!.sym, exportEquals: expEq });
+        if (!expEq) continue;
+        exportEqualsByModuleSymbol.set(sym, expEq);
+        allExported.push(expEq);
+        if (!exportsByModuleSymbol.get(sym)?.length) exportEqualsEntries.push({ sym, exportEquals: expEq });
       }
       if (exportEqualsEntries.length) {
         const expEqTypes = checker.getTypeOfSymbol(exportEqualsEntries.map((e) => e.exportEquals));
@@ -2360,6 +2718,9 @@ function analyze(
         if (type !== target) typeExports.push({ file, name: exported.name, targetId: type.id });
       }
     }
+    // `module.exports = create` exports the function itself, under no name.
+    const whole = resolveSymbol(exportEqualsByModuleSymbol.get(moduleSymbol));
+    if (whole) inventory.exports.push({ file, name: 'export=', targetId: whole.id });
   }
 
   function declarationName(node: Node): boolean {
@@ -2464,6 +2825,7 @@ function analyze(
   const callOrNewNodes: (Node & { expression: Expression })[] = [];
   const bindingQueryNodes: BindingElement[] = [];
   const memberWrites: Expression[] = [];
+  const memberAccesses: (PropertyAccessExpression | ElementAccessExpression)[] = [];
 
   function preCollect(node: Node): void {
     if (isImportDeclaration(node)) {
@@ -2526,6 +2888,11 @@ function analyze(
     if (isPropertyAccessExpression(node) ? accessOf(node.name) !== 'read' : isWrittenElement(node)) {
       memberWrites.push(node as Expression);
     }
+    if (
+      isPropertyAccessExpression(node) ||
+      (isElementAccessExpression(node) && isStringLiteralLike(node.argumentExpression))
+    )
+      memberAccesses.push(node);
 
     if (isUse(node)) {
       if (isShorthandPropertyAssignment(node.parent)) {
@@ -2656,19 +3023,11 @@ function analyze(
       for (let i = 0; i < unresolvedEntries.length; i++) {
         const entry = unresolvedEntries[i]!;
         let resolved = (fallbackResults[i] as { resolvedModule?: ResolvedModule } | undefined)?.resolvedModule;
-        if (resolved && /\.d\.[cm]?ts$/.test(resolved.resolvedFileName) && /^\.{1,2}\//.test(entry.specifier.text)) {
-          const fromExt = extname(entry.sourceFile.fileName).toLowerCase();
-          const specExt = extname(entry.specifier.text).toLowerCase();
-          const declExt = javascriptDeclarations.get(specExt);
-          if (javascriptDeclarations.has(fromExt) && declExt) {
-            const runtime = normalizePath(resolve(dirname(entry.sourceFile.fileName), entry.specifier.text));
-            if (
-              eligible.has(runtime) &&
-              normalizePath(resolved.resolvedFileName) === runtime.slice(0, -specExt.length) + declExt
-            ) {
-              resolvedJsFlag.value = true;
-              resolved = { ...resolved, resolvedFileName: runtime, extension: specExt };
-            }
+        if (resolved && javascriptDeclarations.has(extname(entry.sourceFile.fileName).toLowerCase())) {
+          const named = normalizePath(resolve(dirname(entry.sourceFile.fileName), entry.specifier.text));
+          if (/^\.{1,2}\//.test(entry.specifier.text) && jsWithAdjacentDeclaration.has(named)) {
+            resolvedJsFlag.value = true;
+            resolved = { ...resolved, resolvedFileName: named, extension: extname(named) };
           }
         }
         resolvedModuleCache.set(entry.specifier, resolved);
@@ -2713,6 +3072,9 @@ function analyze(
           const decl = handle.resolve();
           if (decl && isShorthandPropertyAssignment(decl)) {
             if (!shorthandValueCache.has(decl)) shorthands.push(decl);
+          } else if (decl && isBinaryExpression(decl)) {
+            const value = assignedValue(decl);
+            if (value && (isIdentifier(value) || isPropertyAccessExpression(value))) initNodes.push(value);
           } else if (decl && (isPropertyAssignment(decl) || isPropertyDeclaration(decl)) && decl.initializer) {
             const init = unwrap(decl.initializer);
             if (isIdentifier(init) || isPropertyAccessExpression(init)) initNodes.push(init);
@@ -2751,6 +3113,7 @@ function analyze(
   return linkReferences;
 
   function linkReferences(): void {
+    collectReceivers();
     const augmentationUses = new Set<string>();
     const visibleFiles = new Set(sources.map((source) => toPortableRealPath(source.fileName)));
     // Wave C: Batch getResolvedSignature ONLY for calls/news whose target did not resolve to a CodeSymbol.
@@ -2827,6 +3190,18 @@ function analyze(
       for (const type of declaredTypes(symbol)) addReference(type, node, 'type', callerId);
     }
 
+    /** Tell whether a name is the one that `exports.load = function () {}` declares, which doesn't use the function. */
+    function isDeclaringAssignment(symbol: TSSymbol | undefined, node: Node): boolean {
+      const assignment = node.parent.parent;
+      return (
+        !!assignment &&
+        isBinaryExpression(assignment) &&
+        !!canonical(symbol)?.declarations.some(
+          (handle) => handle.kind === SyntaxKind.BinaryExpression && handle.resolve() === assignment,
+        )
+      );
+    }
+
     /** Record a use that isn't a call. Reading or writing an accessor property runs the accessor, so that is a call. */
     function addUses(
       symbol: TSSymbol | undefined,
@@ -2836,7 +3211,8 @@ function analyze(
       access: Access,
       dynamic: boolean,
     ): void {
-      let targets = cachedTargetsOf(symbol, access, dynamic);
+      if (access === 'write' && isDeclaringAssignment(symbol, node)) return;
+      let targets = withReceiver(cachedTargetsOf(symbol, access, dynamic), node.parent);
       const inType = kind === 'type' && !namesValue(node);
       const types = inType || kind === 'import' || kind === 'reexport' ? declaredTypes(symbol) : [];
       // A namespace can merge with a class, function or type, and namespaces and enums can have several blocks.
@@ -2862,15 +3238,14 @@ function analyze(
       }
     }
 
-    /** Bundlers load stylesheets, images and data files, which the compiler can't resolve. */
-    function isAsset(specifier: StringLiteralLikeNode): boolean {
+    /** Find the stylesheet, image or data file that a bundler loads here. The compiler can't resolve those. */
+    function assetPath(specifier: StringLiteralLikeNode): string | undefined {
       const path = specifier.text.replace(/[?#].*$/, '');
-      return (
-        /^\.{1,2}\//.test(path) &&
-        extname(path) !== '' &&
-        !sourceExtension.test(path) &&
-        existsSync(resolve(dirname(toRealPath(specifier.getSourceFile().fileName)), path))
-      );
+      if (extname(path) === '' || sourceExtension.test(path)) return undefined;
+      const candidates = /^\.{1,2}\//.test(path)
+        ? [resolve(dirname(toRealPath(specifier.getSourceFile().fileName)), path)]
+        : [...aliasedPaths(path, options, project, root)];
+      return candidates.find((candidate) => existsSync(candidate));
     }
 
     function addModule(
@@ -2888,16 +3263,18 @@ function analyze(
         });
         return;
       }
-      const resolved = resolvedModuleCache.get(specifier);
+      const found = resolvedModuleCache.get(specifier)?.resolvedFileName;
+      // `./codec` finds `codec.d.ts`, but running it loads `codec.js`.
+      const resolved = (found && jsByDeclaration.get(toRealPath(found))) ?? found ?? assetPath(specifier);
       inventory.modules.push({
         callerId,
         specifier: specifier.text,
         kind,
         location: location(specifier),
         typeOnly,
-        resolvedFile: resolved ? toPortableRealPath(resolved.resolvedFileName) : null,
+        resolvedFile: resolved ? toPortableRealPath(resolved) : null,
       });
-      if (!resolved && !isBuiltin(specifier.text) && !isAsset(specifier) && !ambientModules.has(specifier))
+      if (!resolved && !isBuiltin(specifier.text) && !ambientModules.has(specifier))
         diagnostics.push({
           code: 'unresolved-module',
           message: `Module could not be resolved: ${specifier.text}`,

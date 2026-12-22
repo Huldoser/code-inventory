@@ -128,13 +128,13 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             <code>package.json</code> manifests. Reports <code>unlisted</code> imports missing from manifests,
             <code>devInProduction</code> runtime imports of <code>devDependencies</code> in production-scoped files, and
             <code>noStaticImports</code> declarations. Accounts for Node built-ins, <code>@types/*</code> pairs, package
-            self-references, and <code>tsconfig.json</code> path aliases, and separates declared packages with static
-            evidence in <code>package.json</code> <code>scripts</code> / <code>lint-staged</code> /
-            <code>eslintConfig</code> / <code>prettier</code>, <code>tsconfig*.json</code> <code>extends</code> /
-            <code>types</code>, <code>.changeset/config.json</code>, or root JS/TS/JSON config files into optional
-            <code>referencedOutsideImports</code> (with exact source labels). Supports <code>summary</code>,
-            <code>markdown</code>, <code>json</code> (<code>schemaVersion</code> 1,
-            <code>kind: 'dependency-audit'</code>), and <code>sarif</code> output, and works with
+            self-references, and <code>tsconfig.json</code> path aliases, including those that lead to stylesheets and
+            images, and separates declared packages with static evidence in <code>package.json</code>
+            <code>scripts</code> / <code>lint-staged</code> / <code>eslintConfig</code> / <code>prettier</code>,
+            <code>tsconfig*.json</code> <code>extends</code> / <code>types</code>, <code>.changeset/config.json</code>,
+            or root JS/TS/JSON config files into optional <code>referencedOutsideImports</code> (with exact source
+            labels). Supports <code>summary</code>, <code>markdown</code>, <code>json</code> (<code>schemaVersion</code>
+            1, <code>kind: 'dependency-audit'</code>), and <code>sarif</code> output, and works with
             <code>--from</code> and <code>--baseline</code>. Cannot be combined with entry options,
             <code>--include-reads</code>, <code>--symbol</code>, <code>--path</code>, <code>--callers</code>,
             <code>--callees</code>, <code>--depth</code>, <code>--cycles</code>, <code>--check-boundaries</code>,
@@ -400,6 +400,12 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           Following the CLI no-overwrite rule, <code>init</code> exits with code <code>1</code> if the target file
           already exists. To scan a directory literally named <code>init</code>, pass a path prefix such as
           <code>code-inventory ./init</code>.
+        </p>
+        <p>
+          When <code>package.json</code> names entry files, <code>init</code> scans the project to check that they match
+          analyzed source. If they don't, for example because they are build output, it leaves out
+          <code>packageEntries</code> or <code>workspaceEntries</code> and says why, since that setting would stop every
+          later run.
         </p>
         <p>
           Static detection rules: monorepo workspaces (<code>package.json</code> <code>workspaces</code> or
@@ -710,9 +716,15 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           resolution. Discovered files excluded from the inventory carry a reason.
         </p>
         <p>
-          When a JavaScript file imports an explicit relative path such as <code>./codec.js</code>, the scanner traces
-          references into that implementation if it is in scope, even when it has an adjacent declaration file.
-          TypeScript diagnostics still use the project's declared types.
+          When a JavaScript file has a declaration file next to it, such as <code>codec.js</code> with
+          <code>codec.d.ts</code>, types come from the declaration file and references lead to the JavaScript code. The
+          scanner matches exports, and the members of exported classes and objects, by name. An import of
+          <code>./codec.js</code> from JavaScript reads the types of the code itself. TypeScript diagnostics always use
+          the declared types.
+        </p>
+        <p>
+          TypeScript 7 no longer supports <code>baseUrl</code>. The scanner still resolves imports through it, as older
+          versions do.
         </p>
         <p>
           Paths containing <code>test</code>, <code>tests</code>, <code>__tests__</code>, <code>__mocks__</code>, or
@@ -737,9 +749,11 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           <code>possibleCallSites</code> and left out of <code>directCallSites</code>. Callers, callees, entry paths,
           and change impact follow these references and mark each such step as possible. Of several shortest paths they
           show one with the fewest possible steps. When the base class has code of its own for the method, that method
-          is a certain target and the overrides are possible ones. An object literal counts as an implementation when
-          its type is written out or follows from where it is used. An object that only happens to have the right shape
-          doesn't.
+          is a certain target and the overrides are possible ones. Overrides that the object can't have are left out: a
+          call on a <code>Circle</code> never points at <code>Square</code>, another subclass of <code>Shape</code>. An
+          object literal counts as an implementation when its type is written out or follows from where it is used. An
+          object or a class that only happens to have the right shape doesn't: a class needs to say that it
+          <code>implements</code> the interface.
         </p>
         <p>
           One member gets at most 20,000 possible references. After that, a call through it that has several
@@ -759,6 +773,12 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           that code outside the analyzed source calls (<code>externalContract: true</code>). Those are members that an
           outside type requires, such as the <code>get</code> of a <code>ProxyHandler</code>, and members that
           JavaScript runs itself, such as <code>toString</code>, <code>toJSON</code> and <code>[Symbol.iterator]</code>.
+          An interface that adds to a type from a package or the platform, such as <code>Window</code> in
+          <code>declare global</code>, counts as one too.
+        </p>
+        <p>
+          In CommonJS modules, <code>module.exports = create</code> appears in <code>exports</code> under the name
+          <code>export=</code>, as does <code>export = create</code> in TypeScript.
         </p>
         <h2 id="snapshot">JSON snapshot</h2>
         <dl>

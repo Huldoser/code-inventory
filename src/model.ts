@@ -21,7 +21,10 @@ export interface CodeSymbol {
   containerId: string | null;
   scope: Scope;
   exportedAs: string[];
-  /** Set when a type declared outside the analyzed source requires this member, or JavaScript runs it itself. */
+  /**
+   * Set when a type declared outside the analyzed source requires this member or is what this interface adds to, or when
+   * JavaScript runs the member itself.
+   */
   externalContract?: true;
   /** Set for a function or class expression whose name is visible only inside itself, as in `return function f() {}`. */
   inline?: true;
