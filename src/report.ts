@@ -123,14 +123,17 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
   const indirectIds = new Set(indirect.map((symbol) => symbol.id));
   const unreferenced = missing.filter((symbol) => !indirectIds.has(symbol.id) && !isAnonymous(symbol));
   const anonymous = missing.filter((symbol) => !indirectIds.has(symbol.id) && isAnonymous(symbol)).length;
-  const anonymousLine = `${anonymous} anonymous ${anonymous === 1 ? 'function' : 'functions'} not listed.`;
+  const details = [
+    ...(anonymous ? [`${anonymous} anonymous`] : []),
+    ...(indirect.length ? [`${indirect.length} referenced via read from reached code`] : []),
+  ];
   const countsLine =
     report.declarations.length -
     missing.length +
     ' reachable declarations, ' +
     missing.length +
     ' with no known path' +
-    (indirect.length ? ` (${indirect.length} referenced via read from reached code)` : '');
+    (details.length ? ` (${details.join(', ')})` : '');
   const lines = [
     ...(report.entries.length ? ['Entry files: ' + report.entries.join(', ')] : []),
     ...(report.entryOrigins ?? []).map((origin) => origin.file + ' from ' + origin.manifest + ' ' + origin.field),
@@ -175,7 +178,6 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
       const line = symbol.name + ' at ' + symbol.location.file + ':' + symbol.location.line;
       lines.push('- ' + escapeMarkdown(line));
     }
-    if (anonymous) lines.push('', anonymousLine);
     if (report.unreachedFiles?.length) {
       lines.push('', '## Unreached files', '');
       for (const file of report.unreachedFiles) {
@@ -197,7 +199,6 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
       const line = symbol.name + ' at ' + symbol.location.file + ':' + symbol.location.line;
       lines.push('- ' + line);
     }
-    if (anonymous) lines.push(anonymousLine);
     if (report.unreachedFiles?.length) {
       lines.push('', `Unreached files (${report.unreachedFiles.length}):`);
       for (const file of report.unreachedFiles) {
