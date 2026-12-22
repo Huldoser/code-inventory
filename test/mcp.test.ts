@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import manifest from '../package.json' with { type: 'json' };
 import { createMcpServer, scan, usages, type McpServer } from '../src/index.ts';
+import { MAX_RESPONSE_CHARS, toolText } from '../src/mcp-output.ts';
 
 const cli = resolve(import.meta.dirname, '../dist/cli.js');
 const basic = resolve(import.meta.dirname, 'fixtures/basic');
@@ -135,7 +136,10 @@ describe('MCP server protocol (in-process)', () => {
     expect(parseErr.error.code).toBe(-32700);
 
     // Invalid request (-32600)
-    expect(send(server, [1, 2, 3])).toMatchObject({ id: null, error: { code: -32600 } });
+    expect(send(server, [1, 2])).toMatchObject([
+      { id: null, error: { code: -32600 } },
+      { id: null, error: { code: -32600 } },
+    ]);
     expect(send(server, { jsonrpc: '1.0', id: 4, method: 'ping' })).toMatchObject({ id: 4, error: { code: -32600 } });
 
     // Unknown method (-32601)
@@ -500,7 +504,7 @@ describe('MCP tools', () => {
       const text = callTool(server, name, args).result!.content[0]!.text;
       expect(text.length, name).toBeLessThanOrEqual(30_000);
       expect(text).not.toContain('\n');
-      expect(JSON.parse(text).shortened.hint).toContain('offset');
+      expect(JSON.parse(text).shortened.hint).toContain(name === 'callers' ? 'maxDepth' : 'offset');
     }
 
     // Reading on from what was returned misses nothing, even when a page is cut to fit.
@@ -737,5 +741,71 @@ describe('CLI mcp subcommand (stdio end-to-end)', () => {
     expect(noConfigSummary.analyzedFiles).toBe(4);
     expect(noConfigSummary.excludedFiles).toBe(0);
     expect(withNoConfig[1]!.result.isError).toBe(true);
+  });
+});
+
+describe('MCP response limits', () => {
+  it('shortens long text as well as long lists, and names only parameters the tool has', () => {
+    const files = Array.from({ length: 900 }, (_, i) => `src/feature/module${i}.ts`);
+    const text = toolText({ violations: [{ files, message: `Circular: ${files.join(' → ')}` }] }, ['cyclesOnly']);
+    expect(text.length).toBeLessThanOrEqual(MAX_RESPONSE_CHARS);
+    const { shortened, violations } = JSON.parse(text) as {
+      shortened: { lists: Record<string, object>; characters: Record<string, object>; hint: string };
+      violations: { files: string[]; message: string }[];
+    };
+    expect(shortened.characters).toHaveProperty(['violations[0].message']);
+    expect(violations[0]!.message).toMatch(/^Circular: .*…$/);
+    expect(violations[0]!.files.length).toBeGreaterThan(100);
+    expect(shortened.hint).toMatch(/^Narrow the query with cyclesOnly, or run the CLI/);
+  });
+
+  it('refuses a diagram that does not fit instead of returning part of one', () => {
+    const dir = makeTempDir('inventory-mcp-graph-');
+    const count = 600;
+    for (let i = 0; i < count; i++) {
+      writeFileSync(
+        join(dir, `a-module-with-a-long-name-${i}.ts`),
+        i ? `import './a-module-with-a-long-name-${i - 1}.ts';\n` : 'export {};\n',
+      );
+    }
+    using server = createMcpServer({ directory: dir });
+    const { result } = callTool(server, 'module_graph', { format: 'dot' });
+    expect(result?.isError).toBe(true);
+    expect(result?.content[0]!.text).toContain('too many for one response');
+    expect(parseToolResult(server, 'module_graph', { format: 'dot', cyclesOnly: true })).toHaveProperty('graph');
+  });
+
+  it('cuts the list of matches for an ambiguous name', () => {
+    const dir = makeTempDir('inventory-mcp-ambiguous-');
+    writeFileSync(
+      join(dir, 'many.ts'),
+      Array.from({ length: 400 }, (_, i) => `export namespace N${i} { export function get() {} }`).join('\n'),
+    );
+    using server = createMcpServer({ directory: dir });
+    const { result } = callTool(server, 'symbol_usages', { symbol: 'get' });
+    expect(result?.isError).toBe(true);
+    expect(result!.content[0]!.text.length).toBeLessThan(4_200);
+    expect(result!.content[0]!.text).toMatch(/\n… and \d+ more\. /);
+  });
+
+  it('answers a batch of messages with one array', () => {
+    using server = createMcpServer({ directory: basic });
+    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+    const notification = { jsonrpc: '2.0', method: 'notifications/initialized' };
+    expect(send(server, [ping, notification, { ...ping, id: 2 }])).toEqual([
+      { jsonrpc: '2.0', id: 1, result: {} },
+      { jsonrpc: '2.0', id: 2, result: {} },
+    ]);
+    expect(send(server, [notification])).toBeNull();
+    expect(send(server, [])).toMatchObject({ error: { code: -32600 } });
+  });
+
+  it('says how many unreached declarations are anonymous', () => {
+    using server = createMcpServer({ directory: reachabilityReads });
+    const { counts, noKnownPath } = parseToolResult<{
+      counts: { noKnownPath: number; anonymousWithNoKnownPath: number };
+      noKnownPath: unknown[];
+    }>(server, 'reachability', { entries: ['main.ts'] });
+    expect(noKnownPath).toHaveLength(counts.noKnownPath - counts.anonymousWithNoKnownPath);
   });
 });

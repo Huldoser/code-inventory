@@ -8,7 +8,7 @@ import type { CodeSymbol, Diagnostic, Inventory, Usage } from './model.ts';
 export function summary(inventory: Inventory): string {
   const analyzed = inventory.files.filter((file) => file.status === 'analyzed').length;
   const calls = inventory.references.filter((reference) => reference.kind === 'call' && !reference.dispatch).length;
-  const possible = inventory.references.filter((reference) => reference.dispatch).length;
+  const possible = inventory.references.filter((reference) => reference.dispatch && reference.kind !== 'read').length;
   const anonymous = inventory.symbols.filter(isAnonymous).length;
   const external = inventory.symbols.filter((symbol) => symbol.externalContract).length;
   const candidates = findings(inventory);
@@ -153,6 +153,7 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
               ' → ' +
               escapeMarkdown(node.id) +
               ' (' +
+              (step.dispatch ? 'possible ' : '') +
               step.kind +
               ' at ' +
               escapeMarkdown(step.location.file) +

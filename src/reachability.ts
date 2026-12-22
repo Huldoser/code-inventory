@@ -1,7 +1,8 @@
 import { posix } from 'node:path';
 import { globMatcher } from './globs.ts';
 import type { EntryOrigin } from './package-entries.ts';
-import { certainFirst, selectSymbol } from './query.ts';
+import { selectSymbol } from './query.ts';
+import { shortestPaths, type Edge } from './search.ts';
 import type { CodeSymbol, Inventory, Location, ModuleReference } from './model.ts';
 
 type Step = {
@@ -95,13 +96,14 @@ export function reachability(
     if (!analyzed.has(file)) throw new Error('Entry file was not analyzed: ' + file);
   }
 
-  const edges = new Map<string, { to: string; via: Step }[]>();
+  const edges = new Map<string, Edge<Step>[]>();
   function connect(to: string, via: Step): void {
+    const edge = { to, via, possible: !!via.dispatch };
     const list = edges.get(via.from);
-    if (list) list.push({ to, via });
-    else edges.set(via.from, [{ to, via }]);
+    if (list) list.push(edge);
+    else edges.set(via.from, [edge]);
   }
-  for (const ref of certainFirst(inventory.references)) {
+  for (const ref of inventory.references) {
     if (ref.kind === 'call' || ref.kind === 'construct' || ref.kind === 'jsx') {
       connect(ref.targetId, {
         from: ref.callerId ?? moduleId(ref.location.file),
@@ -118,6 +120,7 @@ export function reachability(
           from: ref.callerId ?? moduleId(ref.location.file),
           kind: 'read',
           location: ref.location,
+          ...(ref.dispatch ? { dispatch: ref.dispatch } : {}),
         });
       }
     }
@@ -144,15 +147,7 @@ export function reachability(
     });
   }
 
-  const queue = [...entries.map(moduleId), ...entrySymbols];
-  const paths = new Map<string, Step | null>(queue.map((id) => [id, null]));
-  for (let index = 0; index < queue.length; index++) {
-    for (const { to, via } of edges.get(queue[index]!) ?? []) {
-      if (paths.has(to)) continue;
-      paths.set(to, via);
-      queue.push(to);
-    }
-  }
+  const paths = shortestPaths([...entries.map(moduleId), ...entrySymbols], (id) => edges.get(id) ?? []);
   const declarations: Reachability['declarations'] = inventory.symbols
     .filter((s) => ['class', 'constructor', 'function', 'method'].includes(s.kind))
     .map((s) => ({
@@ -196,7 +191,7 @@ export function reachability(
     ...(entrySymbols.length ? { entrySymbols } : {}),
     completeness: inventory.completeness,
     diagnostics: inventory.diagnostics,
-    reached: [...paths].map(([id, via]) => ({ id, via })),
+    reached: [...paths].map(([id, { via }]) => ({ id, via })),
     declarations,
     ...(indirectlyReferenced.length ? { indirectlyReferenced } : {}),
     ...(unreachedFiles.length ? { unreachedFiles } : {}),

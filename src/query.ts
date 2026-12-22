@@ -1,4 +1,4 @@
-import type { CodeSymbol, Finding, Inventory, Reference, Usage } from './model.ts';
+import type { CodeSymbol, Finding, Inventory, Usage } from './model.ts';
 
 /** Select by exact snapshot ID or by unambiguous declaration name. */
 export function selectSymbol(inventory: Inventory, selector: string): CodeSymbol {
@@ -34,14 +34,6 @@ export function usages(inventory: Inventory, selector: string): Usage {
       tooling: references.filter((reference) => reference.scope === 'tooling').length,
     },
   };
-}
-
-/** Order references so that a path search prefers certain evidence over possible calls of the same length. */
-export function certainFirst(references: readonly Reference[]): Reference[] {
-  return [
-    ...references.filter((reference) => !reference.dispatch),
-    ...references.filter((reference) => reference.dispatch),
-  ];
 }
 
 /** Tell whether no other code can refer to this declaration by name. */

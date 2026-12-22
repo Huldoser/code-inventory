@@ -94,7 +94,7 @@
     },
     "strict": {
       "type": "boolean",
-      "description": "Exit with code 2 when a scan produces a partial report, boundary violations (--check-boundaries), or newly introduced baselined findings (--cycles / --deps with --baseline)."
+      "description": "Exit with code 2 when source or configuration doesn't parse, when modules, type packages or files can't be found, or when --check-boundaries, --cycles or --deps reports findings (only new ones with --baseline)."
     },
     "boundaries": {
       "type": "object",

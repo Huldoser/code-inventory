@@ -413,7 +413,7 @@ function buildCallGraphData(report: CallGraph, inventory?: Inventory) {
     keys.add(node.via.peer);
     const from = report.direction === 'callers' ? node.id : node.via.peer;
     const to = report.direction === 'callers' ? node.via.peer : node.id;
-    edges.push({ from, to, label: node.via.kind });
+    edges.push({ from, to, label: `${node.via.dispatch ? 'possible ' : ''}${node.via.kind}` });
   }
   const sortedKeys = [...keys].sort(compare);
   const nodes = sortedKeys.map((key) => ({
@@ -447,7 +447,11 @@ function buildReachabilityGraphData(report: Reachability, inventory?: Inventory)
     keys.add(node.id);
     if (node.via) {
       keys.add(node.via.from);
-      edges.push({ from: node.via.from, to: node.id, label: node.via.kind });
+      edges.push({
+        from: node.via.from,
+        to: node.id,
+        label: `${node.via.dispatch ? 'possible ' : ''}${node.via.kind}`,
+      });
     } else {
       roots.add(node.id);
     }

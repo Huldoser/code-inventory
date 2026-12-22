@@ -15,7 +15,7 @@ import { compare } from './discovery.ts';
 import type { Finding, Inventory, Scope, SymbolKind } from './model.ts';
 import { FRAMEWORK_PRESETS, frameworkEntries } from './framework-entries.ts';
 import { scaffoldConfig } from './init.ts';
-import { diagnosticSummary, toolText } from './mcp-output.ts';
+import { diagnosticSummary, errorText, MAX_RESPONSE_CHARS, toolText } from './mcp-output.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
 import { packageEntries, workspaceEntries } from './package-entries.ts';
 import type { ScanOptions } from './projects.ts';
@@ -505,7 +505,20 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
 ];
 
-const TOOL_NAMES = new Set(TOOL_DEFINITIONS.map((tool) => tool.name));
+/** The parameters of each tool, by tool name. */
+const TOOL_PARAMETERS = new Map(
+  TOOL_DEFINITIONS.map((tool) => [tool.name, Object.keys(tool.inputSchema.properties ?? {})]),
+);
+
+/** Refuse a diagram that is too large for a response, because part of one doesn't draw. */
+function fittingGraph(graph: string, format: string): string {
+  if (JSON.stringify(graph).length > MAX_RESPONSE_CHARS - 200) {
+    throw new Error(
+      `The ${format} graph has ${graph.length} characters, which is too many for one response. Use cyclesOnly or format "json", or run the CLI with --format ${format} --output <file>.`,
+    );
+  }
+  return graph;
+}
 
 type JsonRpcId = string | number | null;
 
@@ -886,7 +899,14 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       }
     }
     const scanner = existing?.scanner ?? createScanner(targetDir, effectiveScanOptions);
-    const inventory = scanner.scan({ force: refresh });
+    let inventory: Inventory;
+    try {
+      inventory = scanner.scan({ force: refresh });
+    } catch (error) {
+      // Without a session to keep it, nothing else would stop the scanner's compiler process.
+      if (!existing) scanner.close();
+      throw error;
+    }
     sessions.delete(cacheKey);
     sessions.set(cacheKey, { directory: targetDir, scanner, inventory, dirty: false });
     while (sessions.size > MAX_CACHED_SESSIONS) {
@@ -1056,6 +1076,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
           counts: {
             reachable: paths.declarations.length - missing.length,
             noKnownPath: missing.length,
+            anonymousWithNoKnownPath: missing.filter(isAnonymous).length,
             readFromReachedCode: readFrom.size,
           },
           noKnownPath: missing
@@ -1197,14 +1218,14 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
           return {
             snapshotId: inventory.snapshotId,
             format,
-            graph: moduleGraphMermaid(inventory, { cyclesOnly, includeTypeOnly }),
+            graph: fittingGraph(moduleGraphMermaid(inventory, { cyclesOnly, includeTypeOnly }), format),
           };
         }
         if (format === 'dot') {
           return {
             snapshotId: inventory.snapshotId,
             format,
-            graph: moduleGraphDot(inventory, { cyclesOnly, includeTypeOnly }),
+            graph: fittingGraph(moduleGraphDot(inventory, { cyclesOnly, includeTypeOnly }), format),
           };
         }
         const analyzed = new Set(inventory.files.filter((file) => file.status === 'analyzed').map((file) => file.path));
@@ -1300,6 +1321,15 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       return serializeError(null, -32700, 'Parse error: invalid JSON.');
     }
 
+    // Protocol version 2025-03-26 lets a client send several messages at once.
+    if (Array.isArray(message) && message.length) {
+      const responses = message.map(respond).filter((response) => response !== null);
+      return responses.length ? `[${responses.join(',')}]` : null;
+    }
+    return respond(message);
+  }
+
+  function respond(message: unknown): string | null {
     if (!isRecord(message)) {
       return serializeError(null, -32600, 'Invalid Request: expected a JSON object.');
     }
@@ -1351,7 +1381,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         if (!params || typeof params.name !== 'string' || params.name.length === 0) {
           return serializeError(id, -32602, 'Invalid params: expected a tool name.');
         }
-        if (!TOOL_NAMES.has(params.name)) {
+        if (!TOOL_PARAMETERS.has(params.name)) {
           return serializeError(id, -32602, `Unknown tool: ${params.name}`);
         }
         if (params.arguments !== undefined && !isRecord(params.arguments)) {
@@ -1361,11 +1391,11 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         try {
           const result = executeTool(params.name, toolArgs);
           return serializeResult(id, {
-            content: [{ type: 'text', text: toolText(result) }],
+            content: [{ type: 'text', text: toolText(result, TOOL_PARAMETERS.get(params.name)) }],
           });
         } catch (error) {
           return serializeResult(id, {
-            content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }],
+            content: [{ type: 'text', text: errorText(error instanceof Error ? error.message : String(error)) }],
             isError: true,
           });
         }

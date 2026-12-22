@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 import { analysisLine } from './diagnostics.ts';
 import { sourceExtension } from './discovery.ts';
 import type { CodeSymbol, Inventory, Reference } from './model.ts';
-import { certainFirst } from './query.ts';
 import { diagnosticsMarkdown, escapeMarkdown } from './report.ts';
+import { shortestPaths } from './search.ts';
 
 function git(directory: string, ...args: string[]): string {
   return execFileSync('git', ['--literal-pathspecs', ...args], {
@@ -135,29 +135,28 @@ function referenceGroups(references: Reference[], byId: Map<string, CodeSymbol>)
   return Array.from(groups.values());
 }
 
+/** For each test file that reaches the target, find a shortest path with the fewest possible calls. */
 function testPaths(target: string, byTarget: Map<string, Reference[]>) {
-  const queue = [target];
-  const towardTarget = new Map<string, Reference>();
-  const tests = new Map<string, Reference[]>();
-  for (let index = 0; index < queue.length; index++) {
-    for (const ref of byTarget.get(queue[index]!) ?? []) {
-      if (ref.kind !== 'call' && ref.kind !== 'construct' && ref.kind !== 'jsx') continue;
-      if (ref.scope === 'test' && !tests.has(ref.location.file)) {
-        const path = [ref];
-        let step = towardTarget.get(ref.targetId);
-        while (step) {
-          path.push(step);
-          step = towardTarget.get(step.targetId);
-        }
-        tests.set(ref.location.file, path);
-      }
-      if (ref.callerId && ref.callerId !== target && !towardTarget.has(ref.callerId)) {
-        towardTarget.set(ref.callerId, ref);
-        queue.push(ref.callerId);
-      }
+  const callsTo = (id: string) =>
+    (byTarget.get(id) ?? []).filter(({ kind }) => kind === 'call' || kind === 'construct' || kind === 'jsx');
+  const found = shortestPaths([target], (id) =>
+    callsTo(id).flatMap((ref) => (ref.callerId ? [{ to: ref.callerId, via: ref, possible: !!ref.dispatch }] : [])),
+  );
+  const tests = new Map<string, { ref: Reference; depth: number; possible: number }>();
+  for (const [id, step] of found) {
+    for (const ref of callsTo(id)) {
+      if (ref.scope !== 'test') continue;
+      const possible = step.possible + (ref.dispatch ? 1 : 0);
+      const best = tests.get(ref.location.file);
+      if (best && (best.depth < step.depth || best.possible <= possible)) continue;
+      tests.set(ref.location.file, { ref, depth: step.depth, possible });
     }
   }
-  return Array.from(tests, ([file, path]) => ({ file, path }));
+  return Array.from(tests, ([file, { ref }]) => {
+    const path = [ref];
+    for (let step = found.get(ref.targetId)!.via; step; step = found.get(step.targetId)!.via) path.push(step);
+    return { file, path };
+  });
 }
 
 function resolveDiffTrees(directory: string, revision: string): { baseTree: string; headTree?: string } {
@@ -277,7 +276,7 @@ export function changeImpact(directory: string, base: string, inventory: Invento
     const source = readTargetSource(path, file.path);
     mapHunks(patch, file.path, source, symbolsByFile.get(file.path) ?? [], changed, notes);
   }
-  const byTarget = groupBy(certainFirst(inventory.references), (ref) => ref.targetId);
+  const byTarget = groupBy(inventory.references, (ref) => ref.targetId);
   return {
     schemaVersion: 1 as const,
     kind: 'change-impact' as const,
@@ -309,7 +308,7 @@ export function changeImpactText(report: ChangeImpact, inventory: Inventory): st
     for (const test of tests) {
       const path = test.path.map((ref) => {
         const at = ref.location;
-        return `${at.file}:${at.line}:${at.column} → ${byId.get(ref.targetId)?.name ?? ref.targetId}`;
+        return `${at.file}:${at.line}:${at.column} → ${ref.dispatch ? 'possible ' : ''}${byId.get(ref.targetId)?.name ?? ref.targetId}`;
       });
       lines.push('  Candidate test ' + test.file + ': ' + path.join(', '));
     }
@@ -349,7 +348,7 @@ export function changeImpactMarkdown(report: ChangeImpact, inventory: Inventory)
           const path = test.path.map((ref) => {
             const at = ref.location;
             const target = byId.get(ref.targetId)?.name ?? ref.targetId;
-            return `${escapeMarkdown(at.file)}:${at.line}:${at.column} → ${escapeMarkdown(target)}`;
+            return `${escapeMarkdown(at.file)}:${at.line}:${at.column} → ${ref.dispatch ? 'possible ' : ''}${escapeMarkdown(target)}`;
           });
           lines.push(`- ${escapeMarkdown(test.file)}: ${path.join(', ')}`);
         }

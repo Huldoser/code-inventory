@@ -683,7 +683,14 @@ async function main(): Promise<void> {
     }
   }
   if (values.output) writeFileSync(values.output, output, { flag: 'wx' });
-  else process.stdout.write(output);
+  else {
+    // A reader such as `head` can close the pipe before the whole report is written.
+    process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPIPE') throw error;
+      process.exit();
+    });
+    process.stdout.write(output);
+  }
   if ((values.strict || loadedConfig?.strict) && strictFailure) process.exitCode = 2;
 }
 

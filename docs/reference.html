@@ -523,8 +523,10 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           Responses are compact JSON made to fit in a model's context. Locations are
           <code>file:line:column</code> strings, and <code>diagnostics</code> holds counts (<code>total</code>,
           <code>blocking</code> for those that fail <code>--strict</code>, and <code>byCode</code>). A response over
-          30,000 characters keeps the first items of its largest lists and reports each list's <code>total</code> and
-          <code>returned</code> under <code>shortened</code>. Tools with <code>limit</code> (default 100, max 500) and
+          30,000 characters keeps the first part of its largest lists and texts. <code>shortened</code> gives the
+          <code>total</code> and <code>returned</code> items of each list under <code>lists</code>, and characters of
+          each text under <code>characters</code>. A <code>mermaid</code> or <code>dot</code> graph that doesn't fit is
+          an error, because part of a graph doesn't draw. Tools with <code>limit</code> (default 100, max 500) and
           <code>offset</code> return <code>total</code> and <code>returned</code> for paging. Use the CLI with
           <code>--format json</code> for full reports.
         </p>
@@ -656,7 +658,7 @@ node dist/cli.js mcp [directory] [options]</code></pre>
                 boundary violations, module cycles, and unlisted or <code>devInProduction</code> dependencies in the
                 matching report, or only the new ones with <code>--baseline</code>;
               </li>
-              <li>source or configuration that doesn't parse;</li>
+              <li>source, or a <code>tsconfig.json</code> or a file it extends, that doesn't parse;</li>
               <li>
                 modules, type packages, or files that can't be found, such as <code>unresolved-module</code>. Installing
                 dependencies before the scan usually fixes these.
@@ -730,8 +732,8 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           A call through an interface, a base class, a union, or a reassigned binding can run any of several
           implementations. Each known one gets a reference with <code>dispatch: 'possible'</code>, counted in
           <code>possibleCallSites</code> and left out of <code>directCallSites</code>. Callers, callees, entry paths,
-          and change impact follow these references, mark each such step as possible, and prefer a certain path of the
-          same length.
+          and change impact follow these references and mark each such step as possible. Of several shortest paths they
+          show one with the fewest possible steps.
         </p>
         <p>
           <code>findings()</code> separates local declarations without meaningful usage from exports without local
