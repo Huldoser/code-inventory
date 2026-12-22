@@ -1,9 +1,10 @@
 import type { BaselineSummary } from './baseline.ts';
 import { moduleCycles } from './cycles.ts';
+import { analysisLine } from './diagnostics.ts';
 import { compare } from './discovery.ts';
 import { globMatcher } from './globs.ts';
 import type { Inventory, Location, ModuleReference } from './model.ts';
-import { escapeMarkdown } from './report.ts';
+import { diagnosticsMarkdown, escapeMarkdown } from './report.ts';
 
 export interface BoundaryRule {
   name: string;
@@ -145,7 +146,7 @@ export function boundariesText(report: BoundaryReport): string {
   if (report.baseline) {
     lines.push(`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`);
   }
-  lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
+  lines.push(analysisLine(report));
   return lines.join('\n') + '\n';
 }
 
@@ -161,7 +162,7 @@ export function boundariesMarkdown(report: BoundaryReport): string {
       : []),
     `Rules checked: ${report.rulesChecked}`,
     '',
-    `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
+    analysisLine(report),
     '',
     '## Violations',
     '',
@@ -174,17 +175,6 @@ export function boundariesMarkdown(report: BoundaryReport): string {
       lines.push(`- **${escapeMarkdown(violation.rule)}** (${at}): ${escapeMarkdown(violation.message)}`);
     }
   }
-  lines.push(
-    '',
-    '## Diagnostics',
-    '',
-    ...(report.diagnostics.length
-      ? report.diagnostics.map(
-          (diagnostic) =>
-            `- ${escapeMarkdown(diagnostic.code)}${diagnostic.location ? ` at ${escapeMarkdown(diagnostic.location.file)}:${diagnostic.location.line}` : ''}: ${escapeMarkdown(diagnostic.message)}`,
-        )
-      : ['No diagnostics.']),
-    '',
-  );
+  lines.push('', '## Diagnostics', '', ...diagnosticsMarkdown(report.diagnostics), '');
   return lines.join('\n');
 }

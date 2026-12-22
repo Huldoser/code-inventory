@@ -13,9 +13,9 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, posix, resolve } from 'node:path';
 import picomatch from 'picomatch/posix.js';
-import { parseJsonc } from './deps.ts';
 import { compare, discover, hashFile, normalizePath, portablePath, scopeOf } from './discovery.ts';
 import { globMatcher } from './globs.ts';
+import { parseJsonc } from './jsonc.ts';
 import type { Scope } from './model.ts';
 import { parsePnpmWorkspacePackages } from './pnpm-workspace.ts';
 
@@ -172,20 +172,25 @@ function resolveExtendedConfigPath(fromConfig: string, spec: string): string | n
   return null;
 }
 
-function collectConfigInputs(configPath: string, inputs: Map<string, string>, visited = new Set<string>()): void {
+/** Record a configuration and the ones it extends, and report those that don't parse. */
+function collectConfigInputs(
+  configPath: string,
+  api: API,
+  inputs: Map<string, string>,
+  diagnostics: TSDiagnostic[],
+  visited = new Set<string>(),
+): void {
   const normalized = normalizePath(configPath);
   if (visited.has(normalized) || !existsSync(configPath)) return;
   visited.add(normalized);
-  if (!inputs.has(normalized)) {
-    try {
-      inputs.set(normalized, hashFile(configPath));
-    } catch {
-      return;
-    }
-  }
+  const known = inputs.has(normalized);
   let parsed: unknown;
   try {
-    parsed = parseJsonc(readFileSync(configPath, 'utf8'));
+    if (!known) inputs.set(normalized, hashFile(configPath));
+    const { config, error } = api.readConfigFile(configPath);
+    parsed = config;
+    // Several projects can extend the same configuration.
+    if (error && !known) diagnostics.push(error);
   } catch {
     return;
   }
@@ -199,7 +204,7 @@ function collectConfigInputs(configPath: string, inputs: Map<string, string>, vi
         : [];
   for (const spec of extendsList) {
     const resolved = resolveExtendedConfigPath(configPath, spec);
-    if (resolved) collectConfigInputs(resolved, inputs, visited);
+    if (resolved) collectConfigInputs(resolved, api, inputs, diagnostics, visited);
   }
 }
 
@@ -220,7 +225,7 @@ export function loadProjects(root: string, requested: readonly string[] = [], sh
   }
 
   let ownedApi: API | undefined;
-  const getApi = (): API => sharedApi ?? (ownedApi ??= new API());
+  const getApi = (): API => sharedApi ?? (ownedApi ??= new API({ cwd: root }));
 
   function load(rawPath: string): void {
     const path = normalizePath(rawPath);
@@ -236,7 +241,7 @@ export function loadProjects(root: string, requested: readonly string[] = [], sh
       });
       return;
     }
-    collectConfigInputs(path, inputs);
+    collectConfigInputs(path, getApi(), inputs, diagnostics);
     let parsed;
     try {
       parsed = getApi().parseConfigFile(path);
@@ -258,7 +263,19 @@ export function loadProjects(root: string, requested: readonly string[] = [], sh
       references: parsed.projectReferences ?? [],
     };
     projects.set(path, project);
-    diagnostics.push(...parsed.errors);
+    const reported = new Set(diagnostics.map((item) => `${item.fileName}:${item.pos}:${item.code}`));
+    diagnostics.push(...parsed.errors.filter((item) => !reported.has(`${item.fileName}:${item.pos}:${item.code}`)));
+    // Only names in the "files" list can be missing, because "include" patterns match what exists.
+    for (const file of parsed.fileNames) {
+      if (existsSync(file)) continue;
+      diagnostics.push({
+        code: 6053,
+        category: DiagnosticCategory.Error,
+        pos: 0,
+        end: 0,
+        text: `File '${file}' not found.`,
+      });
+    }
     for (const reference of project.references) load(resolveProjectReferencePath(reference));
   }
 

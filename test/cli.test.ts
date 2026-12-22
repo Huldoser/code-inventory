@@ -9,6 +9,7 @@ import { entryPath, reachability, scan, usages } from '../src/index.ts';
 const cli = resolve(import.meta.dirname, '../dist/cli.js');
 const basic = resolve(import.meta.dirname, 'fixtures/basic');
 const edge = resolve(import.meta.dirname, 'fixtures/edge');
+const broken = resolve(import.meta.dirname, 'fixtures/broken');
 const entryExports = resolve(import.meta.dirname, 'fixtures/entry-exports');
 const saved021 = resolve(import.meta.dirname, 'fixtures/saved-reports/0.2.1');
 const validate = new Ajv({ strictTypes: false }).compile(
@@ -50,10 +51,42 @@ describe('CLI', () => {
     });
   });
 
-  it('returns partial results with a distinct strict-mode exit code', () => {
-    const result = run(edge, '--strict', '--format', 'json');
+  it('returns partial results with a distinct strict-mode exit code when the scan is broken', () => {
+    const result = run(broken, '--strict', '--format', 'json');
     expect(result.status).toBe(2);
     expect(JSON.parse(result.stdout).completeness).toBe('partial');
+    expect(run(broken).stdout).toContain('Analysis: partial; 3 diagnostics (1 fail --strict)');
+  });
+
+  it('passes --strict when only ordinary dynamic code is unresolved', () => {
+    const result = run(edge, '--strict', '--format', 'json');
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout).completeness).toBe('partial');
+  });
+
+  it('fails --strict on cycles and undeclared dependencies without a baseline', () => {
+    const dir = makeTempDir('inventory-strict-findings-');
+    mkdirSync(join(dir, 'node_modules/left'), { recursive: true });
+    writeFileSync(join(dir, 'node_modules/left/package.json'), '{"name":"left","version":"1.0.0","main":"index.js"}');
+    writeFileSync(join(dir, 'node_modules/left/index.js'), 'module.exports = { left() {} };\n');
+    writeFileSync(join(dir, 'node_modules/left/index.d.ts'), 'export declare function left(): void;\n');
+    writeFileSync(join(dir, 'package.json'), '{"name":"app","type":"module"}');
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      '{"compilerOptions":{"module":"NodeNext","allowImportingTsExtensions":true,"noEmit":true}}',
+    );
+    writeFileSync(join(dir, 'a.ts'), "import { b } from './b.ts';\nexport const a = (): void => b();\n");
+    writeFileSync(
+      join(dir, 'b.ts'),
+      "import { left } from 'left';\nimport { a } from './a.ts';\nexport const b = (): void => { left(); a(); };\n",
+    );
+
+    expect(run(dir, '--strict').status).toBe(0);
+    for (const mode of ['--cycles', '--deps']) {
+      expect(run(dir, mode).status).toBe(0);
+      expect(run(dir, mode, '--strict').status).toBe(2);
+    }
   });
 
   it('rejects unknown options and invalid output formats', () => {
@@ -133,10 +166,10 @@ describe('CLI', () => {
     expect(JSON.parse(historical.stdout)).toEqual(JSON.parse(readFileSync(join(saved021, 'usage.json'), 'utf8')));
   });
 
-  it('preserves --strict exit code 2 when loading a partial snapshot with --from', () => {
+  it('preserves --strict exit code 2 when loading a snapshot of a broken scan with --from', () => {
     const dir = makeTempDir('inventory-from-strict-');
     const saved = join(dir, 'partial.json');
-    const writeResult = run(edge, '--format', 'json', '--output', saved);
+    const writeResult = run(broken, '--format', 'json', '--output', saved);
     expect(writeResult.status).toBe(0);
 
     const strictResult = run('--from', saved, '--strict', '--format', 'json');

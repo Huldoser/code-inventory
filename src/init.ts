@@ -2,8 +2,11 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
 import picomatch from 'picomatch/posix.js';
 import type { ProjectConfig } from './config.ts';
+import { scan } from './compiler.ts';
 import { compare, discover, portablePath } from './discovery.ts';
 import type { FrameworkPreset } from './framework-entries.ts';
+import type { Inventory } from './model.ts';
+import { packageEntries, workspaceEntries } from './package-entries.ts';
 import { parsePnpmWorkspacePackages } from './pnpm-workspace.ts';
 
 export const CONFIG_SCHEMA_URL = 'https://huldoser.github.io/code-inventory/config-schema.json';
@@ -351,4 +354,39 @@ export function scaffoldConfig(rootDirectory: string): ScaffoldConfigResult {
   }
 
   return { config, reasons };
+}
+
+/**
+ * Turn off `workspaceEntries` or `packageEntries` when the manifests name no file that a scan analyzes, because every
+ * later run would fail. Unlike `scaffoldConfig`, this scans the project.
+ */
+export function withoutUnmatchedEntries(
+  rootDirectory: string,
+  { config, reasons }: ScaffoldConfigResult,
+): ScaffoldConfigResult {
+  const setting = config.workspaceEntries ? 'workspaceEntries' : config.packageEntries ? 'packageEntries' : undefined;
+  if (!setting) return { config, reasons };
+  let inventory: Inventory;
+  try {
+    inventory = scan(rootDirectory, { skipTypecheck: true });
+  } catch {
+    // The settings aren't what stops this scan. The next run reports what does.
+    return { config, reasons };
+  }
+  try {
+    if (setting === 'workspaceEntries') workspaceEntries(rootDirectory, inventory);
+    else packageEntries(rootDirectory, inventory);
+    return { config, reasons };
+  } catch (error) {
+    const kept = { ...config };
+    delete kept[setting];
+    if (!kept.presets) delete kept.entryExports;
+    return {
+      config: kept,
+      reasons: [
+        ...reasons.filter((reason) => !/enabled (?:workspaceEntries|packageEntries|entryExports)\.$/.test(reason)),
+        `Left out ${setting}, which would stop every scan: ${error instanceof Error ? error.message : String(error)} You can also list entry files in "entries".`,
+      ],
+    };
+  }
 }

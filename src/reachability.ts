@@ -1,13 +1,16 @@
 import { posix } from 'node:path';
 import { globMatcher } from './globs.ts';
 import type { EntryOrigin } from './package-entries.ts';
-import { selectSymbol } from './query.ts';
-import type { CodeSymbol, Inventory, Location, ModuleReference } from './model.ts';
+import { isAnonymous, selectSymbol } from './query.ts';
+import { shortestPaths, type Edge } from './search.ts';
+import type { CodeSymbol, Inventory, Location, ModuleReference, SymbolKind } from './model.ts';
 
 type Step = {
   from: string;
   kind: ModuleReference['kind'] | 'call' | 'construct' | 'jsx' | 'read';
   location: Location;
+  /** The call goes through an interface, base class, union or reassigned binding. */
+  dispatch?: 'possible';
 };
 
 export interface IndirectReference {
@@ -33,6 +36,7 @@ export interface Reachability {
 }
 
 const moduleId = (file: string) => 'module:' + file;
+const callable = new Set<SymbolKind>(['function', 'method', 'constructor']);
 
 /** Trace resolved direct calls, construction, JSX elements and literal module edges from selected source files. */
 export function reachability(
@@ -59,31 +63,31 @@ export function reachability(
   const invoked = new Set<string>();
   for (const selector of options.entrySymbols ?? []) {
     const symbol = selectSymbol(inventory, selector);
-    if (!['function', 'method', 'constructor'].includes(symbol.kind)) {
+    if (!callable.has(symbol.kind)) {
       throw new Error('Entry symbol must be a function, method or constructor: ' + selector);
     }
     invoked.add(symbol.id);
   }
   if (options.entryExports) {
     const symbolsById = new Map<string, CodeSymbol>();
-    const classMembers = new Map<string, string[]>();
+    const members = new Map<string, string[]>();
     for (const symbol of inventory.symbols) {
       symbolsById.set(symbol.id, symbol);
-      if (symbol.containerId && (symbol.kind === 'constructor' || symbol.kind === 'method')) {
-        const list = classMembers.get(symbol.containerId);
-        if (list) list.push(symbol.id);
-        else classMembers.set(symbol.containerId, [symbol.id]);
+      // Code outside the class can't call a `#private` member, and nothing can name an anonymous function.
+      if (!symbol.containerId || !callable.has(symbol.kind) || symbol.name.startsWith('#') || isAnonymous(symbol)) {
+        continue;
       }
+      const list = members.get(symbol.containerId);
+      if (list) list.push(symbol.id);
+      else members.set(symbol.containerId, [symbol.id]);
     }
     for (const exported of inventory.exports) {
       if (!selected.has(exported.file) || !exported.targetId) continue;
       const symbol = symbolsById.get(exported.targetId);
       if (!symbol) continue;
-      if (symbol.kind === 'function' || symbol.kind === 'method' || symbol.kind === 'constructor') {
-        invoked.add(symbol.id);
-      } else if (symbol.kind === 'class') {
-        invoked.add(symbol.id);
-        for (const memberId of classMembers.get(symbol.id) ?? []) invoked.add(memberId);
+      if (callable.has(symbol.kind) || symbol.kind === 'class') invoked.add(symbol.id);
+      if (symbol.kind === 'class' || symbol.kind === 'variable') {
+        for (const memberId of members.get(symbol.id) ?? []) invoked.add(memberId);
       }
     }
   }
@@ -93,11 +97,12 @@ export function reachability(
     if (!analyzed.has(file)) throw new Error('Entry file was not analyzed: ' + file);
   }
 
-  const edges = new Map<string, { to: string; via: Step }[]>();
+  const edges = new Map<string, Edge<Step>[]>();
   function connect(to: string, via: Step): void {
+    const edge = { to, via, possible: !!via.dispatch };
     const list = edges.get(via.from);
-    if (list) list.push({ to, via });
-    else edges.set(via.from, [{ to, via }]);
+    if (list) list.push(edge);
+    else edges.set(via.from, [edge]);
   }
   for (const ref of inventory.references) {
     if (ref.kind === 'call' || ref.kind === 'construct' || ref.kind === 'jsx') {
@@ -105,6 +110,7 @@ export function reachability(
         from: ref.callerId ?? moduleId(ref.location.file),
         kind: ref.kind,
         location: ref.location,
+        ...(ref.dispatch ? { dispatch: ref.dispatch } : {}),
       });
     }
   }
@@ -115,6 +121,7 @@ export function reachability(
           from: ref.callerId ?? moduleId(ref.location.file),
           kind: 'read',
           location: ref.location,
+          ...(ref.dispatch ? { dispatch: ref.dispatch } : {}),
         });
       }
     }
@@ -141,15 +148,7 @@ export function reachability(
     });
   }
 
-  const queue = [...entries.map(moduleId), ...entrySymbols];
-  const paths = new Map<string, Step | null>(queue.map((id) => [id, null]));
-  for (let index = 0; index < queue.length; index++) {
-    for (const { to, via } of edges.get(queue[index]!) ?? []) {
-      if (paths.has(to)) continue;
-      paths.set(to, via);
-      queue.push(to);
-    }
-  }
+  const paths = shortestPaths([...entries.map(moduleId), ...entrySymbols], (id) => edges.get(id) ?? []);
   const declarations: Reachability['declarations'] = inventory.symbols
     .filter((s) => ['class', 'constructor', 'function', 'method'].includes(s.kind))
     .map((s) => ({
@@ -193,12 +192,17 @@ export function reachability(
     ...(entrySymbols.length ? { entrySymbols } : {}),
     completeness: inventory.completeness,
     diagnostics: inventory.diagnostics,
-    reached: [...paths].map(([id, via]) => ({ id, via })),
+    reached: [...paths].map(([id, { via }]) => ({ id, via })),
     declarations,
     ...(indirectlyReferenced.length ? { indirectlyReferenced } : {}),
     ...(unreachedFiles.length ? { unreachedFiles } : {}),
     limitations: [
       'Paths follow resolved direct calls, construction and source module edges. Conditional code can contribute a path.',
+      ...(inventory.references.some((ref) => ref.dispatch)
+        ? [
+            'Calls through interfaces, base classes, unions and reassigned bindings reach every known implementation, and are marked possible.',
+          ]
+        : []),
       'Callbacks, external API consumers, framework dispatch, class initialization and computed imports can hide paths.',
       'No known path is relative to the selected entries and supported edges. Runtime execution is unknown.',
     ],

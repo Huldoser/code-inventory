@@ -17,6 +17,8 @@ Notes for coding agents working in this repository. People should read CONTRIBUT
   `src/discovery.ts`: TypeScript projects and source files.
 - `src/query.ts`, `src/reachability.ts`, `src/change-impact.ts`: usage queries, entry paths and the `--changed-since`
   report. `src/package-entries.ts` and `src/next-routes.ts`: entry points from manifests, workspaces and Next.js routes.
+- `scripts/language-service.ts`: TypeScript's own find-references, which `test/accuracy.test.ts` and
+  `scripts/benchmark.ts` use as the judge.
 - `test/fixtures/`: projects the tests scan; never run, linted or formatted. `test/fixtures/saved-reports/`: reports
   written by published versions, which the current library must still read.
 - `docs/`: the static documentation website (HTML and CSS, relative links), published with the package.
@@ -29,8 +31,8 @@ Notes for coding agents working in this repository. People should read CONTRIBUT
   stable sorting.
 - Reports are `schemaVersion` 1. Readers follow the compatibility rules in `docs/reference.html#compatibility`; a
   change that breaks them is a breaking change, and a JSON shape change also updates `docs/report-schema.json`.
-- Code problems in the scanned project become diagnostics and make the result `partial`; `--strict` turns that into
-  exit code 2. Don't throw for them; errors are for invalid options and inputs the scan can't use at all.
+- Code problems in the scanned project become diagnostics and make the result `partial`. `src/diagnostics.ts` decides
+  which of them mean the scan is broken; `--strict` turns only those, and findings, into exit code 2. Don't throw for them; errors are for invalid options and inputs the scan can't use at all.
 - Relative imports in `src/` end in `.ts`; the build rewrites them. Type-only imports use `import type`.
 - `no-console` is on; the CLI writes with `process.stdout.write`.
 - The runtime dependencies are `typescript` (native TypeScript 7.1) and `picomatch`, which matches glob options.

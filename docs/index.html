@@ -19,6 +19,7 @@
         <nav aria-label="Primary">
           <a href="guide.html">Guide</a>
           <a href="reference.html">Reference</a>
+          <a href="benchmark.html">Benchmark</a>
           <a href="https://github.com/Huldoser/code-inventory">GitHub</a>
         </nav>
       </div>
@@ -26,26 +27,26 @@
     <main id="main" class="wrap">
       <section class="hero">
         <div>
-          <h1>Where is this symbol used?</h1>
+          <h1>What breaks if I change this?</h1>
           <p>
-            Trace calls, imports, reachability, and architecture rules across JavaScript, TypeScript, Vue, Svelte, and
-            Astro — powered by native TypeScript 7.1 with zero project code execution. Every resolved reference points
-            back to a line of source.
+            See what a change to JavaScript or TypeScript affects, with the line behind every claim. For you, your pull
+            requests, and your coding agent. It reads your project with the native TypeScript 7 compiler and never runs
+            its code.
           </p>
           <div class="actions">
-            <a class="primary" href="guide.html">Run your first scan</a><a href="reference.html#cli">CLI reference</a>
+            <a class="primary" href="guide.html">Run your first scan</a><a href="benchmark.html">See the benchmark</a>
           </div>
         </div>
         <figure class="terminal">
-          <figcaption>test/fixtures/basic · symbol query</figcaption>
-          <pre><code><strong>normalize</strong>  definitions.ts:1
+          <figcaption>code-inventory . --changed-since main</figcaption>
+          <pre><code><strong>function normalize</strong>  definitions.ts:1
 
-9 references
-4 direct call sites
-3 distinct callers
+<span>main              call app.ts:6:3
+Formatter.format  call definitions.ts:15:12
+barrel.ts         reexport barrel.ts:1:23</span>
 
-<span>app.ts:6:3        call  [production]
-spec.test.ts:4:3  call  [test]</span></code></pre>
+Candidate test spec.test.ts
+<span>spec.test.ts:4:3 → normalize</span></code></pre>
         </figure>
       </section>
       <section class="resources">
@@ -105,8 +106,8 @@ spec.test.ts:4:3  call  [test]</span></code></pre>
           <a class="card" href="https://github.com/Huldoser/code-inventory-mcp">
             <h3>MCP Server (<code>code-inventory-mcp</code>)</h3>
             <p>
-              Standalone MCP Registry server (<code>io.github.Huldoser/code-inventory</code>) exposing 15 read-only
-              static analysis tools for Claude Code, Cursor, VS Code, and Codex.
+              Standalone MCP Registry server (<code>io.github.Huldoser/code-inventory</code>) exposing the read-only
+              static analysis tools to Claude Code, Cursor, VS Code, and Codex.
             </p>
           </a>
           <a class="card" href="https://github.com/Huldoser/code-inventory-action">

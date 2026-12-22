@@ -40,12 +40,17 @@ CI also checks the workflows in `.github/workflows/` with actionlint and zizmor.
 - `test/*.test.ts` are the tests. `test/fixtures/` holds the projects they scan; the scanner reads them and never runs
   them. `test/fixtures/saved-reports/` holds reports written by published versions, which the current library must
   still read.
+- `scripts/language-service.ts` compares scan results with TypeScript's own find-references, and `scripts/benchmark.ts`
+  runs the [published benchmark](docs/benchmark.html).
 - `docs/` is the documentation website: static HTML and CSS with relative links, published with the package.
 
 ## Tests
 
 - Name tests by the behaviour they check. A project that a test scans belongs in `test/fixtures/`; a test that needs
   to change files, such as a Git history, builds them in a temporary directory.
+- `test/accuracy.test.ts` checks that the scanner finds the references TypeScript finds, in
+  `test/fixtures/resolution/` and in `src/`. Add a case to that fixture when you teach the scanner a new kind of
+  reference.
 - A change to the report format keeps the saved reports in `test/fixtures/saved-reports/` readable, as the
   [compatibility rules](docs/reference.html#compatibility) describe, and keeps every report valid against
   `docs/report-schema.json`.

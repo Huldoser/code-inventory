@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import manifest from '../package.json' with { type: 'json' };
 import { createMcpServer, scan, usages, type McpServer } from '../src/index.ts';
+import { MAX_RESPONSE_CHARS, toolText } from '../src/mcp-output.ts';
 
 const cli = resolve(import.meta.dirname, '../dist/cli.js');
 const basic = resolve(import.meta.dirname, 'fixtures/basic');
@@ -97,7 +98,7 @@ describe('MCP server protocol (in-process)', () => {
       result: {},
     });
 
-    // tools/list returns all 14 tools with valid JSON Schema objects.
+    // tools/list returns all 16 tools with valid JSON Schema objects.
     const listed = send(server, { jsonrpc: '2.0', id: 3, method: 'tools/list' }) as {
       result: { tools: { name: string; description: string; inputSchema: { type: string; properties?: object } }[] };
     };
@@ -117,6 +118,8 @@ describe('MCP server protocol (in-process)', () => {
       'dependency_audit',
       'module_graph',
       'diff_inventories',
+      'list_diagnostics',
+      'scaffold_config',
     ]);
     for (const tool of listed.result.tools) {
       expect(tool.description.length).toBeGreaterThan(10);
@@ -133,7 +136,10 @@ describe('MCP server protocol (in-process)', () => {
     expect(parseErr.error.code).toBe(-32700);
 
     // Invalid request (-32600)
-    expect(send(server, [1, 2, 3])).toMatchObject({ id: null, error: { code: -32600 } });
+    expect(send(server, [1, 2])).toMatchObject([
+      { id: null, error: { code: -32600 } },
+      { id: null, error: { code: -32600 } },
+    ]);
     expect(send(server, { jsonrpc: '1.0', id: 4, method: 'ping' })).toMatchObject({ id: 4, error: { code: -32600 } });
 
     // Unknown method (-32601)
@@ -181,6 +187,7 @@ describe('MCP tools', () => {
       directCallSites: inventory.references.filter((ref) => ref.kind === 'call').length,
       findings: { noReferencesFound: 2, exportedWithoutLocalUsage: 2 },
       diagnosticsCount: 0,
+      blockingDiagnosticsCount: 0,
       diagnosticsByCode: {},
       limitations: inventory.limitations,
     });
@@ -200,7 +207,7 @@ describe('MCP tools', () => {
       snapshotId: string;
       total: number;
       returned: number;
-      symbols: { name: string; kind: string; scope: string; location: { file: string }; exportedAs: string[] }[];
+      symbols: { name: string; kind: string; scope: string; location: string; exportedAs: string[] }[];
     }>(server, 'list_symbols', {
       query: 'NORM',
       kind: 'function',
@@ -224,11 +231,43 @@ describe('MCP tools', () => {
     const usageResult = parseToolResult<{
       snapshotId: string;
       completeness: string;
-      diagnostics: unknown[];
-      usage: ReturnType<typeof usages>;
+      diagnostics: unknown;
+      symbol: { name: string; location: string };
+      counts: ReturnType<typeof usages>['counts'];
+      total: number;
+      returned: number;
+      references: { location: string; kind: string; callerId: string | null; scope: string }[];
     }>(server, 'symbol_usages', { symbol: 'normalize' });
+    const expectedUsage = usages(inventory, 'normalize');
     expect(usageResult.snapshotId).toBe(inventory.snapshotId);
-    expect(usageResult.usage).toEqual(usages(inventory, 'normalize'));
+    expect(usageResult.diagnostics).toEqual({ total: 0, blocking: 0, byCode: {} });
+    expect(usageResult.symbol).toMatchObject({ name: 'normalize', location: 'definitions.ts:1:1' });
+    expect(usageResult.counts).toEqual(expectedUsage.counts);
+    expect(usageResult.total).toBe(expectedUsage.references.length);
+    expect(usageResult.references).toEqual(
+      expectedUsage.references.map(({ kind, location, callerId, scope }) => ({
+        location: `${location.file}:${location.line}:${location.column}`,
+        kind,
+        callerId,
+        scope,
+      })),
+    );
+
+    // Pages join up, and a scope filter leaves the counts alone.
+    const pages = [0, 4, 8].flatMap(
+      (offset) =>
+        parseToolResult<{ references: unknown[] }>(server, 'symbol_usages', { symbol: 'normalize', limit: 4, offset })
+          .references,
+    );
+    expect(pages).toEqual(usageResult.references);
+    const testOnly = parseToolResult<{ total: number; counts: unknown; references: { scope: string }[] }>(
+      server,
+      'symbol_usages',
+      { symbol: 'normalize', scope: 'test' },
+    );
+    expect(testOnly.total).toBe(expectedUsage.counts.test);
+    expect(testOnly.references.every((reference) => reference.scope === 'test')).toBe(true);
+    expect(testOnly.counts).toEqual(expectedUsage.counts);
 
     // list_findings unfiltered and filtered by kind
     const allFindings = parseToolResult<{
@@ -238,7 +277,7 @@ describe('MCP tools', () => {
       findings: {
         symbolId: string;
         kind: string;
-        symbol: { name: string; kind: string; location: { file: string }; scope: string; exportedAs: string[] };
+        symbol: { name: string; kind: string; location: string; scope: string; exportedAs: string[] };
       }[];
     }>(server, 'list_findings');
     expect(allFindings.total).toBe(4);
@@ -246,7 +285,7 @@ describe('MCP tools', () => {
     expect(allFindings.findings[0]?.symbol).toMatchObject({
       name: expect.any(String),
       kind: expect.any(String),
-      location: { file: expect.any(String) },
+      location: expect.stringMatching(/^.+:\d+:\d+$/),
       scope: expect.any(String),
       exportedAs: expect.any(Array),
     });
@@ -300,11 +339,13 @@ describe('MCP tools', () => {
 
     const reach = parseToolResult<{
       entries: string[];
-      declarations: { name: string; status: string }[];
+      counts: { reachable: number; noKnownPath: number };
+      noKnownPath: { name: string }[];
     }>(server, 'reachability', { entries: ['app.ts'] });
     expect(reach.entries).toEqual(['app.ts']);
-    expect(reach.declarations.find((d) => d.name === 'normalize')?.status).toBe('reachable');
-    expect(reach.declarations.find((d) => d.name === 'unused')?.status).toBe('no-known-path');
+    expect(reach.counts.reachable).toBeGreaterThan(0);
+    expect(reach.noKnownPath.map((item) => item.name)).toContain('unused');
+    expect(reach.noKnownPath.map((item) => item.name)).not.toContain('normalize');
 
     const pathHit = parseToolResult<{
       kind: string;
@@ -337,12 +378,14 @@ describe('MCP tools', () => {
     expect(nextReach.entries.length).toBeGreaterThan(0);
 
     // includeReads option
-    const readsReach = parseToolResult<{ declarations: { name: string; status: string }[] }>(server, 'reachability', {
-      directory: reachabilityReads,
-      entries: ['main.ts'],
-      includeReads: true,
-    });
-    expect(readsReach.declarations.find((d) => d.name === 'handleItem')?.status).toBe('reachable');
+    const reads = { directory: reachabilityReads, entries: ['main.ts'] };
+    const missingNames = (args: object) =>
+      parseToolResult<{ noKnownPath: { name: string }[] }>(server, 'reachability', {
+        ...reads,
+        ...args,
+      }).noKnownPath.map((item) => item.name);
+    expect(missingNames({})).toContain('handleItem');
+    expect(missingNames({ includeReads: true })).not.toContain('handleItem');
 
     // Fallback to code-inventory.json entry defaults when no entry args are passed
     const configuredDir = copyFixture(basic, 'mcp-config-');
@@ -423,6 +466,66 @@ describe('MCP tools', () => {
     expect(refreshedConfig.excludedFiles).toBe(1);
     const configReachAfterRefresh = parseToolResult<{ entries: string[] }>(server, 'reachability');
     expect(configReachAfterRefresh.entries).toEqual(['app.ts']);
+  });
+
+  it('lists diagnostics by code, file and severity', () => {
+    const server = createMcpServer({ directory: resolve(import.meta.dirname, 'fixtures/broken') });
+    const list = (args: object) =>
+      parseToolResult<{ total: number; diagnostics: { code: string; location: string }[] }>(
+        server,
+        'list_diagnostics',
+        {
+          ...args,
+        },
+      );
+    expect(list({}).diagnostics.map((item) => item.code)).toEqual(['TS2307', 'unresolved-module', 'unresolved-call']);
+    expect(list({ blockingOnly: true }).diagnostics).toMatchObject([
+      { code: 'unresolved-module', location: 'app.ts:1:25' },
+    ]);
+    expect(list({ code: 'TS2307' }).total).toBe(1);
+    expect(list({ file: 'other.ts' }).total).toBe(0);
+  });
+
+  it('keeps every response small enough for a model and says what it left out', () => {
+    const dir = makeTempDir('mcp-size-');
+    const count = 1500;
+    writeFileSync(
+      join(dir, 'many.ts'),
+      'export function target() {}\n' +
+        Array.from({ length: count }, (_, i) => `export function caller${i}() { target(); }`).join('\n'),
+    );
+    const server = createMcpServer({ directory: dir });
+    for (const [name, args] of [
+      ['callers', { symbol: 'target' }],
+      ['symbol_usages', { symbol: 'target', limit: 500 }],
+      ['list_symbols', { limit: 500 }],
+      ['list_findings', { limit: 500 }],
+    ] as const) {
+      const text = callTool(server, name, args).result!.content[0]!.text;
+      expect(text.length, name).toBeLessThanOrEqual(30_000);
+      expect(text).not.toContain('\n');
+      expect(JSON.parse(text).shortened.hint).toContain(name === 'callers' ? 'maxDepth' : 'offset');
+    }
+
+    // Reading on from what was returned misses nothing, even when a page is cut to fit.
+    const seen: string[] = [];
+    for (let offset = 0, total = 1; offset < total;) {
+      const page = parseToolResult<{ total: number; returned: number; references: { location: string }[] }>(
+        server,
+        'symbol_usages',
+        { symbol: 'target', limit: 500, offset },
+      );
+      expect(page.returned).toBe(page.references.length);
+      seen.push(...page.references.map((reference) => reference.location));
+      offset += page.returned;
+      total = page.total;
+    }
+    expect(new Set(seen).size).toBe(count);
+    const callersResult = parseToolResult<{
+      nodes: unknown[];
+      shortened: { lists: Record<string, { total: number; returned: number }> };
+    }>(server, 'callers', { symbol: 'target' });
+    expect(callersResult.shortened.lists.nodes).toEqual({ total: count, returned: callersResult.nodes.length });
   });
 
   it('returns isError: true for tool argument and execution errors', () => {
@@ -521,7 +624,7 @@ describe('CLI mcp subcommand (stdio end-to-end)', () => {
       protocolVersion: '2025-03-26',
       serverInfo: { name: 'code-inventory', version: manifest.version },
     });
-    expect((messages[1]?.result.tools as unknown[]).length).toBe(14);
+    expect((messages[1]?.result.tools as unknown[]).length).toBe(16);
 
     const summaryText = (messages[2]?.result.content as { text: string }[])[0]!.text;
     const summaryData = JSON.parse(summaryText) as { analyzedFiles: number; completeness: string };
@@ -529,9 +632,9 @@ describe('CLI mcp subcommand (stdio end-to-end)', () => {
     expect(summaryData.completeness).toBe('complete');
 
     const usageText = (messages[3]?.result.content as { text: string }[])[0]!.text;
-    const usageData = JSON.parse(usageText) as { usage: { symbol: { name: string }; counts: { references: number } } };
-    expect(usageData.usage.symbol.name).toBe('normalize');
-    expect(usageData.usage.counts.references).toBe(9);
+    const usageData = JSON.parse(usageText) as { symbol: { name: string }; counts: { references: number } };
+    expect(usageData.symbol.name).toBe('normalize');
+    expect(usageData.counts.references).toBe(9);
   });
 
   it('prints help for mcp subcommand and main CLI, and scans ./mcp as a directory', () => {
@@ -638,5 +741,71 @@ describe('CLI mcp subcommand (stdio end-to-end)', () => {
     expect(noConfigSummary.analyzedFiles).toBe(4);
     expect(noConfigSummary.excludedFiles).toBe(0);
     expect(withNoConfig[1]!.result.isError).toBe(true);
+  });
+});
+
+describe('MCP response limits', () => {
+  it('shortens long text as well as long lists, and names only parameters the tool has', () => {
+    const files = Array.from({ length: 900 }, (_, i) => `src/feature/module${i}.ts`);
+    const text = toolText({ violations: [{ files, message: `Circular: ${files.join(' → ')}` }] }, ['cyclesOnly']);
+    expect(text.length).toBeLessThanOrEqual(MAX_RESPONSE_CHARS);
+    const { shortened, violations } = JSON.parse(text) as {
+      shortened: { lists: Record<string, object>; characters: Record<string, object>; hint: string };
+      violations: { files: string[]; message: string }[];
+    };
+    expect(shortened.characters).toHaveProperty(['violations[0].message']);
+    expect(violations[0]!.message).toMatch(/^Circular: .*…$/);
+    expect(violations[0]!.files.length).toBeGreaterThan(100);
+    expect(shortened.hint).toMatch(/^Narrow the query with cyclesOnly, or run the CLI/);
+  });
+
+  it('refuses a diagram that does not fit instead of returning part of one', () => {
+    const dir = makeTempDir('inventory-mcp-graph-');
+    const count = 600;
+    for (let i = 0; i < count; i++) {
+      writeFileSync(
+        join(dir, `a-module-with-a-long-name-${i}.ts`),
+        i ? `import './a-module-with-a-long-name-${i - 1}.ts';\n` : 'export {};\n',
+      );
+    }
+    using server = createMcpServer({ directory: dir });
+    const { result } = callTool(server, 'module_graph', { format: 'dot' });
+    expect(result?.isError).toBe(true);
+    expect(result?.content[0]!.text).toContain('too many for one response');
+    expect(parseToolResult(server, 'module_graph', { format: 'dot', cyclesOnly: true })).toHaveProperty('graph');
+  });
+
+  it('cuts the list of matches for an ambiguous name', () => {
+    const dir = makeTempDir('inventory-mcp-ambiguous-');
+    writeFileSync(
+      join(dir, 'many.ts'),
+      Array.from({ length: 400 }, (_, i) => `export namespace N${i} { export function get() {} }`).join('\n'),
+    );
+    using server = createMcpServer({ directory: dir });
+    const { result } = callTool(server, 'symbol_usages', { symbol: 'get' });
+    expect(result?.isError).toBe(true);
+    expect(result!.content[0]!.text.length).toBeLessThan(4_200);
+    expect(result!.content[0]!.text).toMatch(/\n… and \d+ more\. /);
+  });
+
+  it('answers a batch of messages with one array', () => {
+    using server = createMcpServer({ directory: basic });
+    const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+    const notification = { jsonrpc: '2.0', method: 'notifications/initialized' };
+    expect(send(server, [ping, notification, { ...ping, id: 2 }])).toEqual([
+      { jsonrpc: '2.0', id: 1, result: {} },
+      { jsonrpc: '2.0', id: 2, result: {} },
+    ]);
+    expect(send(server, [notification])).toBeNull();
+    expect(send(server, [])).toMatchObject({ error: { code: -32600 } });
+  });
+
+  it('says how many unreached declarations are anonymous', () => {
+    using server = createMcpServer({ directory: reachabilityReads });
+    const { counts, noKnownPath } = parseToolResult<{
+      counts: { noKnownPath: number; anonymousWithNoKnownPath: number };
+      noKnownPath: unknown[];
+    }>(server, 'reachability', { entries: ['main.ts'] });
+    expect(noKnownPath).toHaveLength(counts.noKnownPath - counts.anonymousWithNoKnownPath);
   });
 });

@@ -194,7 +194,8 @@ describe('diffInventories (library)', () => {
         '  return new Client().send() + becameUsed();',
         '}',
         'let mutableFn = () => 1;',
-        'void mutableFn;',
+        'mutableFn = () => 2;',
+        'mutableFn();',
       ].join('\n'),
     );
     const after = scan(dir);
@@ -211,6 +212,7 @@ describe('diffInventories (library)', () => {
     expect(diff.symbols.added.map((s) => `${s.location.file}:${s.kind}:${s.name}`)).toEqual([
       'app.ts:method:close',
       'app.ts:function:mutableFn',
+      'app.ts:function:<anonymous@24:13>',
       'extra.ts:function:freshExport',
       'extra.ts:function:freshPrivate',
     ]);
@@ -228,7 +230,6 @@ describe('diffInventories (library)', () => {
     expect(diff.findings.added.map((f) => `${f.kind}:${f.symbol.name}`)).toEqual([
       'no-references-found:close',
       'no-references-found:becameUnused',
-      'no-references-found:mutableFn',
       'exported-without-local-usage:freshExport',
       'no-references-found:freshPrivate',
     ]);
@@ -378,16 +379,22 @@ describe('CLI --diff', () => {
     expect(parsed.exports.added).toEqual(['index.ts#wave']);
   });
 
-  it('sets --strict exit code 2 based on after.completeness', () => {
-    const partialAfter = run('--diff', basicJson, '--from', edgeJson, '--strict', '--format', 'json');
-    expect(partialAfter.status).toBe(2);
-    expect(partialAfter.stderr).toBe('');
-    expect(JSON.parse(partialAfter.stdout).after.completeness).toBe('partial');
+  it('sets --strict exit code 2 when the after snapshot is a broken scan', () => {
+    const brokenJson = join(sharedDir, 'broken-scan.json');
+    writeFileSync(brokenJson, JSON.stringify(scan(resolve(import.meta.dirname, 'fixtures/broken'))));
+    const brokenAfter = run('--diff', basicJson, '--from', brokenJson, '--strict', '--format', 'json');
+    expect(brokenAfter.status).toBe(2);
+    expect(brokenAfter.stderr).toBe('');
+    expect(JSON.parse(brokenAfter.stdout).after.completeness).toBe('partial');
 
-    const completeAfter = run('--diff', edgeJson, '--from', basicJson, '--strict', '--format', 'json');
-    expect(completeAfter.status).toBe(0);
-    expect(completeAfter.stderr).toBe('');
-    expect(JSON.parse(completeAfter.stdout).after.completeness).toBe('complete');
+    const brokenBefore = run('--diff', brokenJson, '--from', basicJson, '--strict', '--format', 'json');
+    expect(brokenBefore.status).toBe(0);
+    expect(brokenBefore.stderr).toBe('');
+
+    // Unresolved dynamic calls make a scan partial, not broken.
+    const partialAfter = run('--diff', basicJson, '--from', edgeJson, '--strict', '--format', 'json');
+    expect(partialAfter.status).toBe(0);
+    expect(JSON.parse(partialAfter.stdout).after.completeness).toBe('partial');
   });
 
   it('rejects inventory-diff reports and malformed or missing files in --from or --diff', () => {

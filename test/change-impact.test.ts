@@ -335,7 +335,7 @@ it('escapes Markdown and HTML characters in changeImpactMarkdown()', () => {
         location: { file: 'src/bad<file>|`1`&2.ts', line: 4, column: 1, start: 0, end: 1 },
       },
       {
-        code: 'TS9999',
+        code: 'TS1005',
         message: 'Global <msg> | `x` & y',
         location: null,
       },
@@ -389,7 +389,7 @@ it('escapes Markdown and HTML characters in changeImpactMarkdown()', () => {
   expect(md).toContain(
     '- unresolved-module at src/bad&lt;file&gt;&#124;&#96;1&#96;&amp;2.ts:4: Bad &lt;import&gt; &#124; &#96;mod&#96; &amp; more line2',
   );
-  expect(md).toContain('- TS9999: Global &lt;msg&gt; &#124; &#96;x&#96; &amp; y');
+  expect(md).toContain('- TS1005: Global &lt;msg&gt; &#124; &#96;x&#96; &amp; y');
   expect(md).not.toMatch(/[<>|`]/);
 });
 

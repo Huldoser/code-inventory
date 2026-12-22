@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { analysisLine } from './diagnostics.ts';
 import { sourceExtension } from './discovery.ts';
 import type { CodeSymbol, Inventory, Reference } from './model.ts';
-import { escapeMarkdown } from './report.ts';
+import { diagnosticsMarkdown, escapeMarkdown } from './report.ts';
+import { shortestPaths } from './search.ts';
 
 function git(directory: string, ...args: string[]): string {
   return execFileSync('git', ['--literal-pathspecs', ...args], {
@@ -128,34 +130,33 @@ function referenceGroups(references: Reference[], byId: Map<string, CodeSymbol>)
       group = { label: `[${ref.scope}] ${label}`, sites: [] };
       groups.set(key, group);
     }
-    group.sites.push(`${ref.kind} ${file}:${line}:${column}`);
+    group.sites.push(`${ref.dispatch ? `${ref.dispatch} ` : ''}${ref.kind} ${file}:${line}:${column}`);
   }
   return Array.from(groups.values());
 }
 
+/** For each test file that reaches the target, find a shortest path with the fewest possible calls. */
 function testPaths(target: string, byTarget: Map<string, Reference[]>) {
-  const queue = [target];
-  const towardTarget = new Map<string, Reference>();
-  const tests = new Map<string, Reference[]>();
-  for (let index = 0; index < queue.length; index++) {
-    for (const ref of byTarget.get(queue[index]!) ?? []) {
-      if (ref.kind !== 'call' && ref.kind !== 'construct' && ref.kind !== 'jsx') continue;
-      if (ref.scope === 'test' && !tests.has(ref.location.file)) {
-        const path = [ref];
-        let step = towardTarget.get(ref.targetId);
-        while (step) {
-          path.push(step);
-          step = towardTarget.get(step.targetId);
-        }
-        tests.set(ref.location.file, path);
-      }
-      if (ref.callerId && ref.callerId !== target && !towardTarget.has(ref.callerId)) {
-        towardTarget.set(ref.callerId, ref);
-        queue.push(ref.callerId);
-      }
+  const callsTo = (id: string) =>
+    (byTarget.get(id) ?? []).filter(({ kind }) => kind === 'call' || kind === 'construct' || kind === 'jsx');
+  const found = shortestPaths([target], (id) =>
+    callsTo(id).flatMap((ref) => (ref.callerId ? [{ to: ref.callerId, via: ref, possible: !!ref.dispatch }] : [])),
+  );
+  const tests = new Map<string, { ref: Reference; depth: number; possible: number }>();
+  for (const [id, step] of found) {
+    for (const ref of callsTo(id)) {
+      if (ref.scope !== 'test') continue;
+      const possible = step.possible + (ref.dispatch ? 1 : 0);
+      const best = tests.get(ref.location.file);
+      if (best && (best.depth < step.depth || best.possible <= possible)) continue;
+      tests.set(ref.location.file, { ref, depth: step.depth, possible });
     }
   }
-  return Array.from(tests, ([file, path]) => ({ file, path }));
+  return Array.from(tests, ([file, { ref }]) => {
+    const path = [ref];
+    for (let step = found.get(ref.targetId)!.via; step; step = found.get(step.targetId)!.via) path.push(step);
+    return { file, path };
+  });
 }
 
 function resolveDiffTrees(directory: string, revision: string): { baseTree: string; headTree?: string } {
@@ -307,18 +308,13 @@ export function changeImpactText(report: ChangeImpact, inventory: Inventory): st
     for (const test of tests) {
       const path = test.path.map((ref) => {
         const at = ref.location;
-        return `${at.file}:${at.line}:${at.column} → ${byId.get(ref.targetId)?.name ?? ref.targetId}`;
+        return `${at.file}:${at.line}:${at.column} → ${ref.dispatch ? 'possible ' : ''}${byId.get(ref.targetId)?.name ?? ref.targetId}`;
       });
       lines.push('  Candidate test ' + test.file + ': ' + path.join(', '));
     }
   }
   if (!report.changes.length && !report.notes.length) lines.push('No tracked source changes.');
-  return [
-    ...lines,
-    ...report.notes.map(noteText),
-    `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
-    '',
-  ].join('\n');
+  return [...lines, ...report.notes.map(noteText), analysisLine(report), ''].join('\n');
 }
 
 /** Render a change-impact report as Markdown suitable for pull request comments or CI summaries. */
@@ -329,7 +325,7 @@ export function changeImpactMarkdown(report: ChangeImpact, inventory: Inventory)
     '',
     `Snapshot: ${report.snapshotId}`,
     '',
-    `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
+    analysisLine(report),
     '',
     '## Changed declarations',
   ];
@@ -352,7 +348,7 @@ export function changeImpactMarkdown(report: ChangeImpact, inventory: Inventory)
           const path = test.path.map((ref) => {
             const at = ref.location;
             const target = byId.get(ref.targetId)?.name ?? ref.targetId;
-            return `${escapeMarkdown(at.file)}:${at.line}:${at.column} → ${escapeMarkdown(target)}`;
+            return `${escapeMarkdown(at.file)}:${at.line}:${at.column} → ${ref.dispatch ? 'possible ' : ''}${escapeMarkdown(target)}`;
           });
           lines.push(`- ${escapeMarkdown(test.file)}: ${path.join(', ')}`);
         }
@@ -369,12 +365,7 @@ export function changeImpactMarkdown(report: ChangeImpact, inventory: Inventory)
     '',
     '## Diagnostics',
     '',
-    ...(report.diagnostics.length
-      ? report.diagnostics.map(
-          (diagnostic) =>
-            `- ${escapeMarkdown(diagnostic.code)}${diagnostic.location ? ` at ${escapeMarkdown(diagnostic.location.file)}:${diagnostic.location.line}` : ''}: ${escapeMarkdown(diagnostic.message)}`,
-        )
-      : ['No diagnostics.']),
+    ...diagnosticsMarkdown(report.diagnostics),
     '',
   );
   return lines.join('\n');

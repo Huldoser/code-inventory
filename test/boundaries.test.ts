@@ -102,17 +102,19 @@ describe('analysis boundaries', () => {
     expect(usages(members, 'constructor').counts.constructorSites).toBe(1);
   });
 
-  it('reports accessors as unresolved instead of assigning getter reads to setters', () => {
+  it('counts a property read as a getter call and a property write as a setter call', () => {
     const members = scan(fixture('members'));
     const accessors = members.symbols.filter((symbol) => symbol.name === 'value');
-    expect(accessors).toHaveLength(2);
-    expect(accessors.every((symbol) => usages(members, symbol.id).counts.references === 0)).toBe(true);
-    expect(members.diagnostics.some((diagnostic) => diagnostic.code === 'accessor-dispatch')).toBe(true);
+    const uses = accessors.map((symbol) =>
+      usages(members, symbol.id).references.map(({ kind, location }) => `${kind}:${location.line}`),
+    );
+    expect(uses).toEqual([['call:8'], ['call:9']]);
+    expect(members.diagnostics.some((diagnostic) => diagnostic.code === 'accessor-dispatch')).toBe(false);
   });
 
   it('does not attribute a mutable function binding to its original initializer', () => {
     const members = scan(fixture('members'));
-    expect(usages(members, 'mutable').counts.directCallSites).toBe(0);
-    expect(members.diagnostics.some((diagnostic) => diagnostic.code === 'unresolved-call')).toBe(true);
+    expect(usages(members, 'mutable').counts).toMatchObject({ directCallSites: 0, possibleCallSites: 1 });
+    expect(members.diagnostics.some((diagnostic) => diagnostic.code === 'mutable-binding')).toBe(true);
   });
 });

@@ -468,4 +468,18 @@ describe('CLI code-inventory init', () => {
     expect(twoDirs.status).toBe(1);
     expect(twoDirs.stderr).toContain('Provide at most one directory.');
   });
+
+  it('leaves out package entries that no analyzed source matches', () => {
+    const root = makeTempProject({
+      'package.json': JSON.stringify({ name: 'lib', exports: { './styles/*': './generated/*.js' } }),
+      'src/index.ts': 'export const go = () => 1;\n',
+    });
+    const result = run(['init', root]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('Left out packageEntries, which would stop every scan');
+    expect(JSON.parse(readFileSync(join(root, 'code-inventory.json'), 'utf8'))).toEqual({
+      $schema: EXPECTED_SCHEMA_URL,
+    });
+    expect(run([root]).status).toBe(0);
+  });
 });

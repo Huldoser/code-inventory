@@ -30,7 +30,7 @@ export interface InventoryDiff {
 }
 
 function normalizeName(name: string): string {
-  return /^<anonymous@[^>]+>$/.test(name) ? '<anonymous>' : name;
+  return name.replace(/^<anonymous@[^>]+>$/, '<anonymous>');
 }
 
 function compareSymbol(left: CodeSymbol, right: CodeSymbol): number {
