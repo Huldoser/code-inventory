@@ -114,7 +114,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 import { assignSfcOwners, loadProjects, projectOwners, fileRules } from './projects.ts';
 import type { Project, ScanOptions } from './projects.ts';
-import { compare, discover, hash, hashFile, normalizePath, portablePath } from './discovery.ts';
+import { compare, discover, hash, hashFile, normalizePath, portablePath, sourceExtension } from './discovery.ts';
 import type { CodeSymbol, Diagnostic, Inventory, Location, ReferenceKind, SymbolKind } from './model.ts';
 import { extractSfc, isSfcFile, SFC_VIRTUAL_TOKEN, stripVirtualSfcSuffixes, type ExtractedSfc } from './sfc.ts';
 
@@ -1482,9 +1482,16 @@ function analyze(
   }
 
   /** Every declaration that a use of `symbol` can run, marking those that depend on the value at run time. */
-  function targetsOf(symbol: TSSymbol | undefined, access: Access, dynamic: boolean): Target[] {
+  function targetsOf(
+    symbol: TSSymbol | undefined,
+    access: Access,
+    dynamic: boolean,
+    seenBindings = new Set<TSSymbol>(),
+  ): Target[] {
     const actual = canonical(symbol);
-    if (!actual) return [];
+    // Modules can destructure each other's exports in a circle.
+    if (!actual || seenBindings.has(actual)) return [];
+    seenBindings.add(actual);
     const certain = new Set<CodeSymbol>();
     const possible = new Set<CodeSymbol>();
     const members: Node[] = [];
@@ -1496,7 +1503,7 @@ function analyze(
       if (isBindingElement(declaration)) {
         const property = bindingProperty(declaration);
         // The destructured name holds a value that was already read, so using it runs no accessor.
-        return property ? targetsOf(property, access, dynamic).filter((target) => !target.accessor) : [];
+        return targetsOf(property, access, dynamic, seenBindings).filter((target) => !target.accessor);
       }
       if (
         isMethodDeclaration(declaration) ||
@@ -2254,6 +2261,7 @@ function analyze(
     return (
       /^\.{1,2}\//.test(path) &&
       extname(path) !== '' &&
+      !sourceExtension.test(path) &&
       existsSync(resolve(dirname(toRealPath(specifier.getSourceFile().fileName)), path))
     );
   }
