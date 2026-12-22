@@ -1,6 +1,7 @@
 import { version as tsVersion } from 'typescript';
 import {
   API,
+  IndexKind,
   ModuleKind,
   SymbolFlags,
   flattenDiagnosticMessage,
@@ -21,7 +22,6 @@ import {
   type Symbol as TSSymbol,
   type SyntheticProjectId,
   type Type,
-  type UnionType,
 } from 'typescript/sync';
 import {
   NodeFlags,
@@ -32,10 +32,13 @@ import {
   type ElementAccessExpression,
   type Expression,
   type HeritageClause,
+  type InterfaceDeclaration,
   type ModuleBody,
   type ModuleDeclaration,
   type Node,
   type NodeArray,
+  type ObjectLiteralExpression,
+  type ParameterDeclaration,
   type ShorthandPropertyAssignment,
   type SourceFile,
   type Statement,
@@ -54,6 +57,7 @@ import {
   isClassDeclaration,
   isClassExpression,
   isComputedPropertyName,
+  isConditionalExpression,
   isConstructorDeclaration,
   isElementAccessExpression,
   isEnumDeclaration,
@@ -67,11 +71,13 @@ import {
   isForOfStatement,
   isFunctionDeclaration,
   isFunctionExpression,
+  isFunctionLikeDeclaration,
   isGetAccessorDeclaration,
   isIdentifier,
   isImportDeclaration,
   isImportEqualsDeclaration,
   isImportSpecifier,
+  isImportTypeNode,
   isInterfaceDeclaration,
   isJsxAttribute,
   isJsxClosingElement,
@@ -97,6 +103,7 @@ import {
   isPropertyDeclaration,
   isPropertySignatureDeclaration,
   isQualifiedName,
+  isReturnStatement,
   isSatisfiesExpression,
   isSetAccessorDeclaration,
   isShorthandPropertyAssignment,
@@ -158,6 +165,14 @@ const assignableKinds = new Set<SyntaxKind>([
   SyntaxKind.PropertyDeclaration,
   SyntaxKind.PropertyAssignment,
   SyntaxKind.ShorthandPropertyAssignment,
+  SyntaxKind.MethodDeclaration,
+]);
+
+/** Writing to a member of an interface can also replace the member of whatever implements it. */
+const writableKinds = new Set<SyntaxKind>([
+  ...assignableKinds,
+  SyntaxKind.PropertySignature,
+  SyntaxKind.MethodSignature,
 ]);
 
 /**
@@ -849,6 +864,8 @@ function runScan(
       const shared: SharedMembers = {
         implementations: new Map(),
         reassigned: new Set(),
+        external: new Set(),
+        augmentations: new Map(),
         accessors: new Map(),
         recorded: new Map(),
         linked: new Set(),
@@ -882,6 +899,11 @@ function runScan(
           if (item.resolvedJsFlag.value) state.resolvedJavaScriptProjects.add(item.projectKey);
           else state.resolvedJavaScriptProjects.delete(item.projectKey);
         });
+      }
+      for (const symbol of symbols) if (shared.external.has(symbol.id)) symbol.externalContract = true;
+      // Assigning to a member of an interface or base class can replace every implementation of it.
+      for (const key of shared.reassigned) {
+        for (const derived of shared.implementations.get(key)?.keys() ?? []) shared.reassigned.add(derived);
       }
       for (const linkProject of link) linkProject();
     } else if (state && state.snapshot) {
@@ -1018,12 +1040,22 @@ function walk<Context>(root: Node, context: Context, visit: (node: Node, context
   }
 }
 
+/** An object literal and a type that the code around it asks for. */
+interface Expected {
+  literal: ObjectLiteralExpression;
+  type: Type;
+}
+
 /** What the declarations of one project say about members of another, with members identified by file and position. */
 interface SharedMembers {
   /** For each interface or base-class member, the members that implement or override it. */
   implementations: Map<string, Map<string, Member>>;
   /** Properties that code outside the tests assigns after they are declared. */
   reassigned: Set<string>;
+  /** IDs of members that code outside the analyzed source calls, found by any project. */
+  external: Set<string>;
+  /** Interfaces that another project merges into the interface with this ID, as in a module augmentation. */
+  augmentations: Map<string, CodeSymbol[]>;
   /** Getters and setters by symbol ID. */
   accessors: Map<string, 'get' | 'set'>;
   /** Recorded possible references for each first target, to keep their number in check. */
@@ -1231,7 +1263,11 @@ function analyze(
 
   /** Tell whether a declaration is a value but not also a type, as classes and enums are. */
   function isPlainValue(symbol: CodeSymbol): boolean {
-    return symbol.kind === 'variable' || (callableKinds.has(symbol.kind) && symbol.kind !== 'class');
+    return (
+      symbol.kind === 'variable' ||
+      symbol.kind === 'namespace' ||
+      (callableKinds.has(symbol.kind) && symbol.kind !== 'class')
+    );
   }
 
   function isTypeOnly(symbol: CodeSymbol): boolean {
@@ -1327,14 +1363,29 @@ function analyze(
   for (const entry of pendingDeclBindings) {
     const compilerSymbol = getCachedSymbolAtLocation(entry.node);
     if (!compilerSymbol) continue;
+    if (entry.symbol.kind === 'interface' && owned.length < sources.length)
+      collectAugmentation(compilerSymbol, entry.symbol);
     // Preserve merged primary declarations (function, class, enum) when a namespace merges with them.
     const primary = bySymbol.get(compilerSymbol);
-    if (entry.isNamespace && primary) continue;
+    if (entry.isNamespace && primary && !isTypeOnly(primary)) continue;
     // `new` and calls run the class or function, never an interface that merges with it.
     if (primary && !isTypeOnly(primary) && isTypeOnly(entry.symbol)) continue;
     bySymbol.set(compilerSymbol, entry.symbol);
   }
   const reassigned = collectReassignedFunctions();
+
+  /** Remember an interface that merges with one another project owns, which doesn't see it. */
+  function collectAugmentation(symbol: TSSymbol, augmentation: CodeSymbol): void {
+    if (symbol.declarations.length < 2 || !isOwned(augmentation)) return;
+    for (const base of declaredTypes(symbol)) {
+      if (isOwned(base)) continue;
+      shared.augmentations.set(base.id, [...(shared.augmentations.get(base.id) ?? []), augmentation]);
+    }
+  }
+
+  function isOwned(symbol: CodeSymbol): boolean {
+    return owners.get(normalizePath(resolve(root, symbol.location.file))) === project;
+  }
 
   /** Find `let` and `var` function bindings that a later assignment can replace. The others behave like `const`. */
   function collectReassignedFunctions(): Set<TSSymbol> {
@@ -1445,7 +1496,12 @@ function analyze(
     return node;
   }
 
-  function resolveSymbol(symbol: TSSymbol | undefined, seen = new Set<TSSymbol>()): CodeSymbol | undefined {
+  /** Find the declaration a symbol stands for. `trace` records whether a property on the way there is assigned again. */
+  function resolveSymbol(
+    symbol: TSSymbol | undefined,
+    seen = new Set<TSSymbol>(),
+    trace?: { reassigned: boolean },
+  ): CodeSymbol | undefined {
     const actual = canonical(symbol);
     if (!actual || seen.has(actual)) return undefined;
     if (actual.flags & SymbolFlags.Accessor) return undefined;
@@ -1469,15 +1525,15 @@ function analyze(
         }
       }
     }
-    // In `const load = other; type load = …`, look for the value before settling for the type.
-    if (direct && !(isTypeOnly(direct) && varHandles.length)) return direct;
+    if (trace && isReassignedProperty(actual)) trace.reassigned = true;
+    if (direct && isValueOf(direct, actual)) return direct;
     seen.add(actual);
     for (const handle of actual.declarations) {
       if (!sourcePathKeys.has(handle.path) && /\.d\.[cm]?ts$/i.test(handle.path)) continue;
       const declaration = handle.resolve();
       if (!declaration) continue;
       const stored = byNode.get(declaration);
-      if (stored && stored !== direct) return stored;
+      if (stored && isValueOf(stored, actual)) return stored;
       if (
         isVariableDeclaration(declaration) &&
         declaration.initializer &&
@@ -1486,7 +1542,7 @@ function analyze(
       ) {
         const expression = unwrap(declaration.initializer);
         if (isIdentifier(expression) || isPropertyAccessExpression(expression)) {
-          const target = resolveSymbol(getCachedSymbolAtLocation(expression), seen);
+          const target = resolveSymbol(getCachedSymbolAtLocation(expression), seen, trace);
           if (target) return target;
         }
       }
@@ -1494,7 +1550,7 @@ function analyze(
       if (member) return member;
       const alias = memberAlias(declaration);
       if (alias) {
-        const target = resolveSymbol(alias, seen);
+        const target = resolveSymbol(alias, seen, trace);
         if (target && callableKinds.has(target.kind)) return target;
       }
       if (isCommonJsModuleExportsProperty(declaration)) {
@@ -1502,7 +1558,7 @@ function analyze(
           const valueSym = shorthandValueCache.has(declaration)
             ? shorthandValueCache.get(declaration)
             : checker.getShorthandAssignmentValueSymbol(declaration);
-          const target = resolveSymbol(valueSym, seen);
+          const target = resolveSymbol(valueSym, seen, trace);
           if (target) return target;
         } else if (isPropertyAssignment(declaration)) {
           const target = resolveExpression(declaration.initializer);
@@ -1510,7 +1566,13 @@ function analyze(
         }
       }
     }
-    return direct;
+    return undefined;
+  }
+
+  /** Tell whether a declaration is what `symbol` stands for, not just a type or namespace next to a variable. */
+  function isValueOf(declaration: CodeSymbol, symbol: TSSymbol): boolean {
+    if (!(symbol.flags & SymbolFlags.Variable)) return true;
+    return !isTypeOnly(declaration) && declaration.kind !== 'namespace';
   }
 
   /** The function, method or accessor that a class or object member runs for this kind of access. */
@@ -1573,117 +1635,226 @@ function analyze(
     );
   }
 
-  function addImplementation(property: TSSymbol | undefined, member: Node): void {
-    if (!property) return;
+  /** Link a member to the one it implements. Returns false when `property` is only the member itself. */
+  function addImplementation(property: TSSymbol | undefined, member: Node): boolean {
+    if (!property) return true;
     const alias = memberAlias(member);
     const named = alias && resolveSymbol(alias);
     const held = named && callableKinds.has(named.kind) ? named : undefined;
     const read = memberTarget(member, 'read') ?? held;
     const write = memberTarget(member, 'write') ?? held;
+    let linked = false;
     for (const handle of property.declarations) {
       const inSource = sourcePathKeys.has(handle.path);
-      if (!inSource) for (const target of [read, write]) if (target && target !== held) target.externalContract = true;
-      if (!inSource && !isOwnDeclarationFile(handle.path)) continue;
+      if (!inSource) {
+        linked = true;
+        for (const target of [read, write]) if (target && target !== held) shared.external.add(target.id);
+        if (!isOwnDeclarationFile(handle.path)) continue;
+      }
       const base = handle.resolve();
       if (!base || base === member) continue;
+      linked = true;
       const key = memberKey(base);
       const members = shared.implementations.get(key) ?? new Map<string, Member>();
       shared.implementations.set(key, members.set(memberKey(member), { read, write }));
     }
+    return linked;
   }
 
   /**
    * Find the parts of a union that an object literal can be. `Plugin | false`, and the `Plugin | Promise<Plugin>` that an
    * async function returns, have no members in common, so each part needs its own look.
    */
-  function unionPartsOf(literals: readonly Node[], contexts: readonly (Type | undefined)[]): Map<Node, Type[]> {
-    const unions: { literal: Node; type: UnionType }[] = [];
-    for (let i = 0; i < literals.length; i++) {
-      const type = contexts[i];
-      if (type?.isUnionType()) unions.push({ literal: literals[i]!, type });
-    }
-    const result = new Map<Node, Type[]>();
-    if (!unions.length) return result;
+  function withUnionParts(expected: readonly Expected[]): Expected[] {
+    const unions = expected.flatMap(({ literal, type }) => (type.isUnionType() ? [{ literal, type }] : []));
+    if (!unions.length) return [...expected];
     const parts = runBatch(
       api,
       unions.map(({ type }) => type.getTypes.gen()),
     );
-    const literalTypes = checker.getTypeAtLocation(unions.map(({ literal }) => literal));
+    // A literal's own type rejects types that lack one of its properties. The widened type doesn't.
+    const literalTypes = runBatch(
+      api,
+      checker.getTypeAtLocation(unions.map(({ literal }) => literal)).map((type) => checker.getWidenedType.gen(type)),
+    );
     const pairs = parts.flatMap((types, i) => types.map((part) => ({ part, i })));
     const fits = runBatch(
       api,
       pairs.map(({ part, i }) => checker.isTypeAssignableTo.gen(literalTypes[i]!, part)),
     );
-    for (let i = 0; i < unions.length; i++) {
-      const fitting = pairs.flatMap((pair, k) => (pair.i === i && fits[k] ? [pair.part] : []));
-      // Nothing fits when the types are generic or the code has type errors.
-      result.set(unions[i]!.literal, fitting.length ? fitting : [...parts[i]!]);
-    }
+    const fitting = unions.map((): Type[] => []);
+    pairs.forEach(({ part, i }, k) => {
+      if (fits[k]) fitting[i]!.push(part);
+    });
+    // Nothing fits when the types are generic or the code has type errors.
+    return expected
+      .filter(({ type }) => !type.isUnionType())
+      .concat(
+        unions.flatMap(({ literal }, i) =>
+          (fitting[i]!.length ? fitting[i]! : parts[i]!).map((type) => ({ literal, type })),
+        ),
+      );
+  }
+
+  const branches = new Map<Type, Type[]>();
+
+  /**
+   * List a type and the ones that several `extends` hide behind it. `interface Duplex extends Readable, Writable` has one
+   * `close`, declared by `Readable`, yet a class that implements it can be used as a `Writable` too.
+   */
+  function withBranches(type: Type): Type[] {
+    const known = branches.get(type);
+    if (known) return known;
+    const result = [type];
+    branches.set(type, result);
+    const target = type.isTypeReference() ? type.getTarget() : type;
+    if (!target.isClassOrInterface()) return result;
+    const bases = checker.getBaseTypes(target);
+    for (const base of bases) result.push(...withBranches(base).slice(bases.length > 1 ? 0 : 1));
     return result;
+  }
+
+  /** The type itself, the parts of a union, and their type arguments, such as the `Step` of `Promise<Step> | Step[]`. */
+  function contentsOf(type: Type): Type[] {
+    return (type.isUnionType() ? type.getTypes() : [type]).flatMap((part) => [
+      part,
+      ...(part.isTypeReference() ? checker.getTypeArguments(part) : []),
+    ]);
+  }
+
+  /**
+   * Find the types a literal is expected to have where a generic call only repeats the literal's own type. In
+   * `const step: Step = freeze(defineStep({ … }))` they come from what the calls around it are expected to return, and
+   * from constraints such as `T extends Step`.
+   */
+  function expectedTypes(node: Node): Type[] {
+    const { parent } = node;
+    if (isParenthesizedExpression(parent) || isConditionalExpression(parent)) return expectedTypes(parent);
+    if (isPropertyAssignment(parent)) {
+      const name = nameOf(parent);
+      return expectedTypes(parent.parent).flatMap((type) => {
+        const inner =
+          (name === undefined ? undefined : checker.getTypeOfPropertyOfType(type, name)) ??
+          checker.getIndexTypeOfType(type, IndexKind.String);
+        return inner ? [inner] : [];
+      });
+    }
+    if (isArrayLiteralExpression(parent)) return expectedTypes(parent).flatMap(contentsOf);
+    if (isReturnStatement(parent) || (isArrowFunction(parent) && parent.body === node)) {
+      let owner: Node = parent;
+      while (!isFunctionLikeDeclaration(owner) && owner.parent) owner = owner.parent;
+      const call = owner.parent;
+      return isCallExpression(call) || isNewExpression(call) ? returnedTypes(call) : [];
+    }
+    if (!isCallExpression(parent) && !isNewExpression(parent)) return [];
+    const index = parent.arguments?.findIndex((argument) => argument === node) ?? -1;
+    if (index < 0) return [];
+    const declaration = checker.getResolvedSignature(parent).declaration?.resolve();
+    const parameters = (declaration as { parameters?: NodeArray<ParameterDeclaration> } | undefined)?.parameters;
+    const parameter = parameters?.[Math.min(index, parameters.length - 1)];
+    const declared = parameter?.type && checker.getTypeFromTypeNode(parameter.type);
+    const constraint = declared && (checker.getBaseConstraintOfType(declared) ?? declared);
+    return [
+      ...(constraint ? (parameter.dotDotDotToken ? contentsOf(constraint) : [constraint]) : []),
+      ...returnedTypes(parent),
+    ];
+  }
+
+  function returnedTypes(call: Expression): Type[] {
+    const context = checker.getContextualType(call);
+    return [...(context ? [context] : []), ...expectedTypes(call)].flatMap(contentsOf);
+  }
+
+  /** The name a member is looked up by, or undefined for private and computed names. */
+  function nameOf(member: Node): string | undefined {
+    const name = (member as Declaration & { name?: Node }).name;
+    const literal = name && isComputedPropertyName(name) ? name.expression : name;
+    if (!literal) return undefined;
+    if (isStringLiteralLike(literal) || (isIdentifier(literal) && literal === name)) return literal.text;
+    return undefined;
+  }
+
+  /** Link members to the ones they implement in `type`. Returns the members whose property is only themselves. */
+  function linkMembers(queries: readonly { type: Type; name: string; member: Node }[]): Set<Node> {
+    const expanded = queries.flatMap(({ type, name, member }) =>
+      withBranches(type).map((branch) => ({ type: branch, name, member })),
+    );
+    const properties = runBatch(
+      api,
+      expanded.map(({ type, name }) => checker.getPropertyOfType.gen(type, name)),
+    );
+    const alone = new Set<Node>();
+    for (let i = 0; i < expanded.length; i++) {
+      const { member } = expanded[i]!;
+      if (!addImplementation(properties[i], member)) alone.add(member);
+    }
+    return alone;
+  }
+
+  function linkLiterals(expected: readonly Expected[]): Set<Node> {
+    return linkMembers(
+      withUnionParts(expected).flatMap(({ literal, type }) =>
+        literal.properties.flatMap((member) => {
+          const name = canHoldFunction(member) ? nameOf(member) : undefined;
+          return name === undefined ? [] : [{ type, name, member }];
+        }),
+      ),
+    );
   }
 
   function collectImplementations(): void {
     const queries: { type: Type; name: string; member: Node }[] = [];
-    const nameOf = (member: Node): string | undefined => {
-      const name = (member as Declaration & { name?: Node }).name;
-      const literal = name && isComputedPropertyName(name) ? name.expression : name;
-      return literal && (isIdentifier(literal) ? literal === name : isStringLiteralLike(literal))
-        ? (literal as { text: string } & Node).text
-        : undefined;
-    };
     const heritageTypes = heritageNodes.length ? checker.getTypeAtLocation(heritageNodes) : [];
-    const inherited: { owner: TSSymbol; type: Type; own: Set<string> }[] = [];
+    const inherited: { base: Node; type: Type; own: Set<string> }[] = [];
     for (let i = 0; i < heritageNodes.length; i++) {
-      const clause = heritageNodes[i]!.parent as HeritageClause;
-      const owner = clause.parent;
-      if (!isClassDeclaration(owner) && !isClassExpression(owner) && !isInterfaceDeclaration(owner)) continue;
-      const own = new Set<string>();
-      for (const member of owner.members) {
-        const name = nameOf(member);
-        if (name === undefined || hasModifier(member, SyntaxKind.StaticKeyword)) continue;
-        own.add(name);
-        queries.push({ type: heritageTypes[i]!, name, member });
-      }
-      // In `class A extends Base implements I`, members of `Base` can implement `I`.
-      if (!isInterfaceDeclaration(owner) && clause.token === SyntaxKind.ImplementsKeyword && baseTypeNode(owner)) {
-        const symbol = owner.name && getCachedSymbolAtLocation(owner.name);
-        if (symbol) inherited.push({ owner: symbol, type: heritageTypes[i]!, own });
+      const heritage = heritageNodes[i]!;
+      const type = heritageTypes[i]!;
+      const clause = heritage.parent as HeritageClause;
+      const { parent } = clause;
+      if (!isClassDeclaration(parent) && !isClassExpression(parent) && !isInterfaceDeclaration(parent)) continue;
+      // The class in `class Db { … } interface Db extends Store {}` implements `Store`.
+      const owners = isInterfaceDeclaration(parent) ? [parent, ...mergedClasses(parent)] : [parent];
+      for (const owner of owners) {
+        const own = new Set<string>();
+        for (const member of owner.members) {
+          const name = nameOf(member);
+          if (name === undefined) continue;
+          if (!hasModifier(member, SyntaxKind.StaticKeyword)) {
+            own.add(name);
+            queries.push({ type, name, member });
+          } else if (clause.token === SyntaxKind.ExtendsKeyword && isExpressionWithTypeArguments(heritage)) {
+            queries.push({ type: checker.getTypeAtLocation(heritage.expression), name, member });
+          }
+        }
+        // In `class A extends Base implements I`, members of `Base` can implement `I`.
+        const base = isInterfaceDeclaration(owner) ? undefined : baseTypeNode(owner);
+        if (base && base !== heritage) inherited.push({ base, type, own });
       }
     }
+    linkMembers(queries);
 
+    const literals = functionLiterals.filter((node) => isObjectLiteralExpression(node));
     const contexts = runBatch(
       api,
-      functionLiterals.map((node) => checker.getContextualType.gen(node)),
+      literals.map((literal) => checker.getContextualType.gen(literal)),
     );
-    const parts = unionPartsOf(functionLiterals, contexts);
-    for (let i = 0; i < functionLiterals.length; i++) {
-      const literal = functionLiterals[i]!;
-      const context = contexts[i];
-      if (!context || !isObjectLiteralExpression(literal)) continue;
-      for (const member of literal.properties) {
-        const name = canHoldFunction(member) ? nameOf(member) : undefined;
-        if (name === undefined) continue;
-        for (const type of parts.get(literal) ?? [context]) queries.push({ type, name, member });
-      }
-    }
-    const properties = runBatch(
-      api,
-      queries.map(({ type, name }) => checker.getPropertyOfType.gen(type, name)),
+    const alone = linkLiterals(literals.flatMap((literal, i) => (contexts[i] ? [{ literal, type: contexts[i] }] : [])));
+    linkLiterals(
+      literals
+        .filter((literal) => literal.properties.some((member) => alone.has(member)))
+        .flatMap((literal) => [...new Set(expectedTypes(literal))].map((type) => ({ literal, type }))),
     );
-    for (let i = 0; i < queries.length; i++) addImplementation(properties[i], queries[i]!.member);
 
-    const required = runBatch(
-      api,
-      inherited.map(({ type }) => checker.getPropertiesOfType.gen(type)),
-    );
-    for (let i = 0; i < inherited.length; i++) {
-      const { owner, own } = inherited[i]!;
-      const missing = required[i]!.filter((property) => !own.has(property.name));
-      if (!missing.length) continue;
-      const type = checker.getDeclaredTypeOfSymbol(owner);
+    for (const { base, type, own } of inherited) {
+      const baseType = checker.getTypeAtLocation(base);
+      const required = runBatch(
+        api,
+        withBranches(type).map((branch) => checker.getPropertiesOfType.gen(branch)),
+      );
+      const missing = required.flat().filter((property) => !own.has(property.name));
       const found = runBatch(
         api,
-        missing.map((property) => checker.getPropertyOfType.gen(type, property.name)),
+        missing.map((property) => checker.getPropertyOfType.gen(baseType, property.name)),
       );
       for (let k = 0; k < missing.length; k++) {
         for (const handle of found[k]?.declarations ?? []) {
@@ -1692,6 +1863,28 @@ function analyze(
         }
       }
     }
+  }
+
+  function mergedClasses(node: InterfaceDeclaration): ClassLikeDeclaration[] {
+    const symbol = getCachedSymbolAtLocation(node.name);
+    if (!symbol || !(symbol.flags & SymbolFlags.Class)) return [];
+    return symbol.declarations.flatMap((handle) => {
+      const declaration = sourcePathKeys.has(handle.path) ? handle.resolve() : undefined;
+      return declaration && isClassDeclaration(declaration) ? [declaration] : [];
+    });
+  }
+
+  const targetCaches = new Map<string, Map<TSSymbol, Target[]>>();
+
+  /** Calls to one member share its list of targets, which can be long. */
+  function cachedTargetsOf(symbol: TSSymbol | undefined, access: Access, dynamic: boolean): Target[] {
+    if (!symbol) return [];
+    const key = `${access} ${dynamic}`;
+    const cache = targetCaches.get(key) ?? new Map<TSSymbol, Target[]>();
+    targetCaches.set(key, cache);
+    const targets = cache.get(symbol) ?? targetsOf(symbol, access, dynamic);
+    cache.set(symbol, targets);
+    return targets;
   }
 
   /** Every declaration that a use of `symbol` can run, marking those that depend on the value at run time. */
@@ -1714,8 +1907,13 @@ function analyze(
     const members: Node[] = [];
     const interfaces: CodeSymbol[] = [];
     let bound: Target[] = [];
+    // A union can also hold a value whose member is declared by an interface or outside the analyzed source.
+    let elsewhere = false;
     for (const handle of actual.declarations) {
-      if (!sourcePathKeys.has(handle.path) && !isOwnDeclarationFile(handle.path)) continue;
+      const inSource = sourcePathKeys.has(handle.path);
+      if (!inSource || handle.kind === SyntaxKind.MethodSignature || handle.kind === SyntaxKind.PropertySignature)
+        elsewhere = true;
+      if (!inSource && !isOwnDeclarationFile(handle.path)) continue;
       const declaration = handle.resolve();
       if (!declaration) continue;
       if (isBindingElement(declaration)) {
@@ -1744,8 +1942,9 @@ function analyze(
       for (const declaration of interfaces) add(certain, declaration);
     }
     if (!certain.size && !possible.size) {
-      const target = resolveSymbol(actual);
-      if (target) add(members.some(isReassignedMember) ? possible : certain, target);
+      const trace = { reassigned: false };
+      const target = resolveSymbol(actual, undefined, trace);
+      if (target) add(trace.reassigned ? possible : certain, target);
       else if (reassigned.has(actual)) add(possible, bySymbol.get(actual));
     }
     if (dynamic) {
@@ -1762,6 +1961,7 @@ function analyze(
     // A property of a union type has one declaration per member type, and only one of them runs.
     const ambiguous = (target: CodeSymbol): boolean => {
       if (target.kind === 'interface') return false;
+      if (elsewhere && members.length) return true;
       for (const other of certain.values()) if (other !== target && isSetter(other) === isSetter(target)) return true;
       return false;
     };
@@ -1773,8 +1973,14 @@ function analyze(
 
   /** The interfaces and type aliases among a symbol's declarations, which can merge with a class, function or const. */
   function declaredTypes(symbol: TSSymbol | undefined): CodeSymbol[] {
-    return (canonical(symbol)?.declarations ?? []).flatMap((handle) => {
-      if (handle.kind !== SyntaxKind.InterfaceDeclaration && handle.kind !== SyntaxKind.TypeAliasDeclaration) return [];
+    return declarationsOf(symbol, SymbolFlags.Interface | SymbolFlags.TypeAlias).filter(isTypeOnly);
+  }
+
+  /** The declarations of a symbol that has any of `flags`. */
+  function declarationsOf(symbol: TSSymbol | undefined, flags: SymbolFlags): CodeSymbol[] {
+    const actual = canonical(symbol);
+    if (!actual || !(actual.flags & flags)) return [];
+    return actual.declarations.flatMap((handle) => {
       const declaration = sourcePathKeys.has(handle.path) ? handle.resolve() : undefined;
       const target = declaration && byNode.get(declaration);
       return target ? [target] : [];
@@ -1782,10 +1988,20 @@ function analyze(
   }
 
   function isReassignedMember(member: Node): boolean {
-    return (
-      (isPropertyDeclaration(member) || isPropertyAssignment(member) || isShorthandPropertyAssignment(member)) &&
-      shared.reassigned.has(memberKey(member))
-    );
+    // Assigning to a class method patches one instance. The others keep the method.
+    const replaceable =
+      isPropertyDeclaration(member) || (!isGetAccessorDeclaration(member) && isObjectLiteralExpression(member.parent));
+    return replaceable && shared.reassigned.has(memberKey(member));
+  }
+
+  /** Tell whether a symbol is a property that is assigned again after its declaration. */
+  function isReassignedProperty(symbol: TSSymbol): boolean {
+    if (!shared.reassigned.size) return false;
+    return symbol.declarations.some((handle) => {
+      if (!assignableKinds.has(handle.kind) || !sourcePathKeys.has(handle.path)) return false;
+      const member = handle.resolve();
+      return !!member && isReassignedMember(member);
+    });
   }
 
   /** Tell whether an assignment only binds the function it replaces, as in `this.onClick = this.onClick.bind(this)`. */
@@ -1808,7 +2024,7 @@ function analyze(
       if (isRebinding(node, symbol)) continue;
       const inTest = rules.scope(toPortableRealPath(node.getSourceFile().fileName)) === 'test';
       for (const handle of symbol?.declarations ?? []) {
-        if (!sourcePathKeys.has(handle.path) || !assignableKinds.has(handle.kind)) continue;
+        if (!sourcePathKeys.has(handle.path) || !writableKinds.has(handle.kind)) continue;
         const member = handle.resolve();
         // A test that replaces a property says nothing about the code it tests.
         if (!member || (inTest && rules.scope(toPortableRealPath(member.getSourceFile().fileName)) !== 'test'))
@@ -1836,10 +2052,13 @@ function analyze(
     return undefined;
   }
 
-  function isSuperMember(node: Node): boolean {
+  /** Tell whether `node` reads a member of `super` or of a class by name, which no override can replace. */
+  function hasFixedReceiver(node: Node): boolean {
+    if (!isPropertyAccessExpression(node) && !isElementAccessExpression(node)) return false;
+    const receiver = node.expression;
+    if (receiver.kind === SyntaxKind.SuperKeyword) return true;
     return (
-      (isPropertyAccessExpression(node) || isElementAccessExpression(node)) &&
-      node.expression.kind === SyntaxKind.SuperKeyword
+      isIdentifier(receiver) && !!((canonical(getCachedSymbolAtLocation(receiver))?.flags ?? 0) & SymbolFlags.Class)
     );
   }
 
@@ -1854,7 +2073,8 @@ function analyze(
         ? [{ symbol: literal, possible: false, accessor: false }]
         : callee.kind === SyntaxKind.SuperKeyword
           ? superConstructor(callee)
-          : targetsOf(symbolOfExpression(callee), 'read', !isSuperMember(callee)).filter((target) => !target.accessor);
+          : cachedTargetsOf(symbolOfExpression(callee), 'read', !hasFixedReceiver(callee));
+      if (targets.some((target) => target.accessor)) targets = targets.filter((target) => !target.accessor);
       callTargetCache.set(callee, targets);
     }
     return targets;
@@ -2023,6 +2243,15 @@ function analyze(
     batchSymbolsAtLocations([...varNameNodes, ...varInitNodes]);
     batchCanonical(varInitNodes.map((n) => getCachedSymbolAtLocation(n)));
 
+    // `export const a = b` is another name for `b` when `b` is a declaration, so decide on `b` first, whatever the order.
+    const pending = new Map<TSSymbol, () => void>();
+    const settle = (symbol: TSSymbol | undefined): void => {
+      const register = symbol && pending.get(symbol);
+      if (!register) return;
+      pending.delete(symbol);
+      register();
+    };
+
     function visitStatements(
       ownedHere: boolean,
       statements: NodeArray<Statement>,
@@ -2050,44 +2279,55 @@ function analyze(
         const statementExported = hasExportModifier(statement);
         for (const declaration of statement.declarationList.declarations) {
           if (!isIdentifier(declaration.name)) continue;
+          const name = declaration.name.text;
           const compilerSymbol = getCachedSymbolAtLocation(declaration.name);
           const isExported = insideNamespace
             ? statementExported
             : statementExported || (!!compilerSymbol && exportedSymbols.has(compilerSymbol));
           if (!isExported) continue;
-          // A type with the same name, as in `const User = …; type User = …`, doesn't stand for the constant.
-          const declared = compilerSymbol && bySymbol.get(compilerSymbol);
-          if (declared && !isTypeOnly(declared)) continue;
-          if (declaration.initializer) {
-            const init = unwrap(declaration.initializer);
-            if (isArrowFunction(init) || isFunctionExpression(init) || isClassExpression(init)) continue;
-            if ((isIdentifier(init) || isPropertyAccessExpression(init)) && resolveExpression(init)) continue;
-          }
-          const at = location(declaration);
-          const symbol: CodeSymbol = {
-            id: `${at.file}:${at.start}:variable`,
-            name: declaration.name.text,
-            kind: 'variable',
-            location: at,
-            containerId,
-            scope: rules.scope(at.file),
-            exportedAs: [],
-          };
-          if (ownedHere) {
-            for (const existing of symbols) {
-              if (
-                existing.containerId === containerId &&
-                existing.location.file === at.file &&
-                existing.location.start >= at.start &&
-                existing.location.end <= at.end
-              ) {
-                existing.containerId = symbol.id;
+          const register = (): void => {
+            // A type with the same name, as in `const User = …; type User = …`, doesn't stand for the constant.
+            const declared = compilerSymbol && bySymbol.get(compilerSymbol);
+            if (declared && isValueOf(declared, compilerSymbol)) return;
+            if (declaration.initializer) {
+              const init = unwrap(declaration.initializer);
+              if (isArrowFunction(init) || isFunctionExpression(init) || isClassExpression(init)) return;
+              if (isIdentifier(init) || isPropertyAccessExpression(init)) {
+                for (let part: Expression = init; ; part = part.expression) {
+                  settle(canonical(getCachedSymbolAtLocation(part)));
+                  if (!isPropertyAccessExpression(part)) break;
+                }
+                if (resolveExpression(init)) return;
               }
             }
-            symbols.push(symbol);
-          }
-          byNode.set(declaration, symbol);
-          if (compilerSymbol) bySymbol.set(compilerSymbol, symbol);
+            const at = location(declaration);
+            const symbol: CodeSymbol = {
+              id: `${at.file}:${at.start}:variable`,
+              name,
+              kind: 'variable',
+              location: at,
+              containerId,
+              scope: rules.scope(at.file),
+              exportedAs: [],
+            };
+            if (ownedHere) {
+              for (const existing of symbols) {
+                if (
+                  existing.containerId === containerId &&
+                  existing.location.file === at.file &&
+                  existing.location.start >= at.start &&
+                  existing.location.end <= at.end
+                ) {
+                  existing.containerId = symbol.id;
+                }
+              }
+              symbols.push(symbol);
+            }
+            byNode.set(declaration, symbol);
+            if (compilerSymbol) bySymbol.set(compilerSymbol, symbol);
+          };
+          if (compilerSymbol) pending.set(compilerSymbol, register);
+          else register();
         }
       }
     }
@@ -2095,6 +2335,7 @@ function analyze(
     for (const source of sources) {
       visitStatements(owners.get(toRealPath(source.fileName)) === project, source.statements, null, false);
     }
+    for (const symbol of [...pending.keys()]) settle(symbol);
   }
 
   collectExportedVariables();
@@ -2112,8 +2353,10 @@ function analyze(
           if (declaration && isExportAssignment(declaration)) target = resolveExpression(declaration.expression);
         }
       }
+      const types = declaredTypes(exported);
+      target ??= types[0];
       inventory.exports.push({ file, name: exported.name, targetId: target?.id ?? null });
-      for (const type of declaredTypes(exported)) {
+      for (const type of types) {
         if (type !== target) typeExports.push({ file, name: exported.name, targetId: type.id });
       }
     }
@@ -2150,7 +2393,9 @@ function analyze(
   function namesValue(node: Node): boolean {
     let current = node.parent;
     while (isQualifiedName(current) || isPropertyAccessExpression(current)) current = current.parent;
-    return isTypeQueryNode(current) || isComputedPropertyName(current);
+    return (
+      isTypeQueryNode(current) || isComputedPropertyName(current) || (isImportTypeNode(current) && current.isTypeOf)
+    );
   }
 
   function contextKind(node: Node): ReferenceKind {
@@ -2506,6 +2751,8 @@ function analyze(
   return linkReferences;
 
   function linkReferences(): void {
+    const augmentationUses = new Set<string>();
+    const visibleFiles = new Set(sources.map((source) => toPortableRealPath(source.fileName)));
     // Wave C: Batch getResolvedSignature ONLY for calls/news whose target did not resolve to a CodeSymbol.
     const unresolvedCallNodes: Node[] = [];
     for (const node of callOrNewNodes) {
@@ -2526,12 +2773,7 @@ function analyze(
     function isReassigned(callee: Expression): boolean {
       const symbol = canonical(symbolOfExpression(callee));
       if (!symbol) return false;
-      if (reassigned.has(symbol)) return true;
-      return symbol.declarations.some((handle) => {
-        if (!assignableKinds.has(handle.kind) || !sourcePathKeys.has(handle.path)) return false;
-        const member = handle.resolve();
-        return !!member && isReassignedMember(member);
-      });
+      return reassigned.has(symbol) || isReassignedProperty(symbol);
     }
 
     function addReference(
@@ -2542,14 +2784,21 @@ function analyze(
       possible = false,
     ): void {
       const at = location(node);
-      inventory.references.push({
-        targetId: target.id,
-        kind,
-        location: at,
-        callerId,
-        scope: rules.scope(at.file),
-        ...(possible ? { dispatch: 'possible' as const } : {}),
+      const unseen = shared.augmentations.get(target.id)?.filter(({ id, location: { file } }) => {
+        // Every declaration of the interface leads here, and the use counts once.
+        const use = `${id} ${kind} ${at.file}:${at.start}`;
+        return !visibleFiles.has(file) && !augmentationUses.has(use) && augmentationUses.add(use);
       });
+      for (const { id } of [target, ...(unseen ?? [])]) {
+        inventory.references.push({
+          targetId: id,
+          kind,
+          location: at,
+          callerId,
+          scope: rules.scope(at.file),
+          ...(possible ? { dispatch: 'possible' as const } : {}),
+        });
+      }
     }
 
     /** Leave out possible targets once a member has too many references, and say so. */
@@ -2587,27 +2836,29 @@ function analyze(
       access: Access,
       dynamic: boolean,
     ): void {
-      let targets = targetsOf(symbol, access, dynamic);
-      const types = kind === 'import' || kind === 'reexport' || kind === 'type' ? declaredTypes(symbol) : [];
-      if (types.length && !namesValue(node)) {
-        // `let user: User` names the type, not a constant or function with the same name.
-        if (kind === 'type') targets = targets.filter((target) => !isPlainValue(target.symbol));
-        for (const type of types) {
-          if (!targets.some((target) => target.symbol === type)) addReference(type, node, kind, callerId);
-        }
+      let targets = cachedTargetsOf(symbol, access, dynamic);
+      const inType = kind === 'type' && !namesValue(node);
+      const types = inType || kind === 'import' || kind === 'reexport' ? declaredTypes(symbol) : [];
+      // A namespace can merge with a class, function or type, and namespaces and enums can have several blocks.
+      const blocks = declarationsOf(symbol, SymbolFlags.Namespace | SymbolFlags.Enum).filter(
+        (target) => target.kind === 'namespace' || target.kind === 'enum',
+      );
+      // `let user: User` names the type, not a constant, function or namespace with the same name.
+      if (inType && types.length + blocks.length) targets = targets.filter((target) => !isPlainValue(target.symbol));
+      for (const part of inType && !isQualifiedName(node.parent) ? types : [...types, ...blocks]) {
+        if (!targets.some((target) => target.symbol === part)) addReference(part, node, kind, callerId);
       }
-      if (kind === 'read') addMergedInterfaces(symbol, node, callerId);
-      for (const target of withinLimit(targets, node)) {
-        if (target.possible && kind !== 'read' && kind !== 'jsx') continue;
-        // Replacing a reassigned binding doesn't use the function it held.
-        if (target.possible && access === 'write' && !target.accessor) continue;
-        addReference(
-          target.symbol,
-          node,
-          target.accessor && kind === 'read' ? 'call' : kind,
-          callerId,
-          target.possible,
-        );
+      if (kind === 'read' || kind === 'jsx') addMergedInterfaces(symbol, node, callerId);
+      const used = targets.filter(
+        (target) =>
+          !target.possible ||
+          // Replacing a reassigned binding doesn't use the function it held.
+          ((kind === 'read' || kind === 'jsx') && (access !== 'write' || target.accessor)),
+      );
+      for (const { symbol: target, accessor, possible } of withinLimit(used, node)) {
+        addReference(target, node, accessor && kind === 'read' ? 'call' : kind, callerId, possible);
+        const constructor = kind === 'jsx' && target.kind === 'class' ? constructorOf(target) : undefined;
+        if (constructor) addReference(constructor, node, kind, callerId, possible);
       }
     }
 
@@ -2726,7 +2977,7 @@ function analyze(
           : isShorthandPropertyAssignment(node.parent)
             ? memberAlias(node.parent)
             : getCachedSymbolAtLocation(node);
-        addUses(compilerSymbol, node, contextKind(node), callerId, accessOf(node), !isSuperMember(node.parent));
+        addUses(compilerSymbol, node, contextKind(node), callerId, accessOf(node), !hasFixedReceiver(node.parent));
       }
       if (isShorthandBinding(node)) addUses(propertyOfBinding(node), node.name!, 'read', callerId, 'read', true);
       return { callerId, callTargetNode };

@@ -26,7 +26,14 @@ const scanFiles = (files: Record<string, string>) => scan(project(files));
 /** List references as `kind target@line <- line`, with `?` for possible ones. */
 function uses(inventory: Inventory, ...names: string[]): string[] {
   const byId = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
-  return inventory.references.flatMap((reference) => {
+  const line = (id: string) => byId.get(id)!.location.line;
+  const sorted = inventory.references.toSorted(
+    (a, b) =>
+      a.location.file.localeCompare(b.location.file) ||
+      a.location.start - b.location.start ||
+      line(a.targetId) - line(b.targetId),
+  );
+  return sorted.flatMap((reference) => {
     const target = byId.get(reference.targetId)!;
     if (!names.includes(target.name)) return [];
     const mark = reference.dispatch ? '?' : '';
@@ -279,4 +286,189 @@ it('keeps scanning after one update replaces a project', () => {
   write(root, { 'tsconfig.json': solution('b', 'c') });
   expect(names()).toEqual(['b', 'c']);
   expect(scanner.scan().snapshotId).toBe(scan(root).snapshotId);
+});
+
+it('links an object to each part of a union it fits, even when it has more properties', () => {
+  const inventory = scanFiles({
+    'a.ts': `interface Listener { handle(): void }
+interface Once { handle(): void; once: boolean }
+export const first: Listener | Once = { handle() {}, once: true };
+export const fire = (listener: Listener) => listener.handle();
+`,
+  });
+  expect(uses(inventory, 'handle')).toEqual(['call? method handle@3 <- 4']);
+});
+
+it('links an implementation to every interface that a combined interface extends', () => {
+  const inventory = scanFiles({
+    'a.ts': `interface Readable { close(): void }
+interface Writable { close(): void }
+interface Duplex extends Readable, Writable {}
+export class Socket implements Duplex { close() {} }
+export const end = (stream: Writable) => stream.close();
+`,
+  });
+  expect(uses(inventory, 'close')).toEqual(['call? method close@4 <- 5']);
+});
+
+it('finds the interface behind literals that go through generic calls', () => {
+  const inventory = scanFiles({
+    'a.ts': `interface Step { setup(): void }
+declare function defineStep<T extends Step>(step: T): T;
+declare function defineAll<T extends Record<string, Step>>(steps: T): T;
+export const one = defineStep({ setup() {} });
+export const all = defineAll({ home: { setup() {} } });
+export const mapped: Step[] = ['a'].map(() => ({ setup() {} }));
+export const later: Promise<Step> = Promise.resolve({ setup() {} });
+export const install = (step: Step) => step.setup();
+`,
+  });
+  expect(uses(inventory, 'setup')).toEqual([4, 5, 6, 7].map((line) => `call? method setup@${line} <- 8`));
+});
+
+it('follows static overrides, unless the call names the class', () => {
+  const inventory = scanFiles({
+    'a.ts': `export class Model { static create() { this.setup(); } static setup() {} }
+export class User extends Model { static override setup() {} }
+Model.setup();
+User.setup();
+`,
+  });
+  expect(uses(inventory, 'setup')).toEqual([
+    'call method setup@1 <- 1',
+    'call? method setup@2 <- 1',
+    'call method setup@1 <- 3',
+    'call method setup@2 <- 4',
+  ]);
+});
+
+it('follows inherited implementations of unnamed classes and of classes merged with an interface', () => {
+  const inventory = scanFiles({
+    'a.ts': `interface Store { load(): void }
+class Shared { load() {} }
+export default class extends Shared implements Store {}
+export class Db { load() {} }
+export interface Db extends Store {}
+export const run = (store: Store) => store.load();
+`,
+  });
+  expect(uses(inventory, 'load')).toEqual(['call? method load@2 <- 6', 'call? method load@4 <- 6']);
+});
+
+it('shares outside callers and augmentations between projects', () => {
+  const composite = (references: string) =>
+    `{"compilerOptions":{"composite":true,"module":"ESNext","moduleResolution":"Bundler","lib":["ESNext"],"types":[]},"include":["*.ts"]${references}}`;
+  const inventory = scanFiles({
+    'tsconfig.json': '{"files":[],"references":[{"path":"a"},{"path":"b"}]}',
+    'a/tsconfig.json': composite(''),
+    'a/index.ts': `export class Base { get(target: object, key: PropertyKey) { return 1; } }
+export interface Vars { a: 1 }
+export interface Vars { b: 1 }
+export const read = (vars: Vars) => vars;
+`,
+    'b/tsconfig.json': composite(',"references":[{"path":"../a"}]'),
+    'b/index.ts': `import { Base } from '../a/index';
+declare module '../a/index' { interface Vars { user: string } }
+export class Handler extends Base implements ProxyHandler<object> {}
+`,
+  });
+  expect(inventory.diagnostics).toEqual([]);
+  expect(inventory.symbols.find((symbol) => symbol.name === 'get')?.externalContract).toBe(true);
+  expect(uses(inventory, 'Vars')).toEqual([
+    'type interface Vars@2 <- 4',
+    'type interface Vars@2 <- 4',
+    'type interface Vars@3 <- 4',
+  ]);
+  expect(findingNames(inventory)).not.toContain('Vars');
+});
+
+it('counts a class component in JSX like one created with new', () => {
+  const inventory = scanFiles({
+    'tsconfig.json': config.replace('"types":[]', '"types":[],"jsx":"preserve"'),
+    'a.tsx': `declare namespace JSX { interface Element {} interface ElementClass { render(): unknown } }
+class Panel { constructor(props: {}) {} render() { return null; } }
+interface Panel { extra?: number }
+export const view = () => <Panel></Panel>;
+`,
+  });
+  expect(findingNames(inventory)).not.toContain('Panel');
+  expect(findingNames(inventory)).not.toContain('constructor');
+});
+
+it('credits a namespace next to the class, function or type it merges with', () => {
+  const inventory = scanFiles({
+    'a.ts': `export interface Shape { a: 1 }
+export namespace Shape { export const make = () => 1; }
+export let shape: Shape;
+Shape.make();
+const impl = () => 1;
+export const parse = impl;
+export namespace parse { export type Options = 1 }
+parse();
+export let options: parse.Options;
+`,
+  });
+  expect(uses(inventory, 'Shape')).toEqual(['type interface Shape@1 <- 3', 'read namespace Shape@2 <- 4']);
+  expect(uses(inventory, 'parse', 'impl')).toEqual([
+    'read function impl@5 <- 6',
+    'call function impl@5 <- 8',
+    'type namespace parse@7 <- 9',
+  ]);
+});
+
+it('credits types only for type uses, in JSDoc and typeof import too', () => {
+  const typedef = scanFiles({
+    'tsconfig.json': config.replace('"types":[]', '"types":[],"allowJs":true'),
+    'a.js': `/** @typedef {{ a: number }} Conf */
+export const Conf = { make() { return 1; } };
+/** @param {Conf} conf */
+export const read = (conf) => conf.a;
+`,
+  });
+  expect(uses(typedef, 'Conf')).toEqual(['type type Conf@1 <- 3']);
+
+  const inventory = scanFiles({
+    'a.ts': 'export const Config = { load() {} };\nexport type Config = { a: 1 };\n',
+    'b.ts': "export type Loaded = typeof import('./a').Config;\n",
+    'c.ts': `declare function make(): { useStore(): void };
+export const { useStore } = make();
+export type useStore = 1;
+useStore();
+`,
+  });
+  expect(uses(inventory, 'Config')).toEqual(['type variable Config@1 <- 1']);
+  expect(uses(inventory, 'useStore')).toEqual([]);
+  expect(codes(inventory)).toContain('unresolved-call');
+});
+
+it('is certain only when nothing else can run', () => {
+  const inventory = scanFiles({
+    'a.ts': `interface Store { load(): void }
+class Memory { load() {} }
+export const open = (store: Memory | Store) => store.load();
+const other = () => 2;
+const api = { save: () => 1, send() {} };
+api.save = api.send = other;
+const save = api.save;
+save();
+api.send();
+class Base { on = () => 1; }
+export class Sub extends Base { override on = () => 2; hit() { this.on(); } }
+export const patch = (base: Base) => { base.on = other; };
+`,
+  });
+  expect(uses(inventory, 'load', 'save', 'send', 'on').filter((use) => use.startsWith('call'))).toEqual([
+    'call? method load@2 <- 3',
+    'call? function save@5 <- 8',
+    'call? method send@5 <- 9',
+    'call? function on@11 <- 11',
+  ]);
+});
+
+it('names the same declarations whatever order the files come in', () => {
+  const settings = 'export const settings = { debug: true };\n';
+  const config = (file: string) => `import { settings } from './${file}';\nexport const config = settings;\n`;
+  const names = (inventory: Inventory) => inventory.symbols.map((symbol) => symbol.name);
+  expect(names(scanFiles({ 'a.ts': settings, 'b.ts': config('a') }))).toEqual(['settings']);
+  expect(names(scanFiles({ 'z.ts': settings, 'b.ts': config('z') }))).toEqual(['settings']);
 });
