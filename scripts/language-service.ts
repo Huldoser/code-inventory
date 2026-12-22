@@ -17,9 +17,14 @@ export interface Comparison {
   extra: Mismatch[];
 }
 
+/** TypeScript names files with forward slashes on every platform. */
+function absolutePath(root: string, file: string): string {
+  return resolve(root, file).replaceAll('\\', '/');
+}
+
 /** Open a project in the TypeScript 6 language service, limited to the files the inventory analyzed. */
 export function languageService(root: string, inventory: Inventory, config = 'tsconfig.json') {
-  const configPath = resolve(root, config);
+  const configPath = absolutePath(root, config);
   const parsed = ts.parseJsonConfigFileContent(
     ts.readConfigFile(configPath, ts.sys.readFile).config ?? {},
     ts.sys,
@@ -27,7 +32,7 @@ export function languageService(root: string, inventory: Inventory, config = 'ts
   );
   const files = inventory.files
     .filter((file) => file.status === 'analyzed' && /\.[cm]?[jt]sx?$/.test(file.path))
-    .map((file) => resolve(root, file.path));
+    .map((file) => absolutePath(root, file.path));
   const settings: ts.CompilerOptions = {
     ...parsed.options,
     allowJs: true,
@@ -104,7 +109,7 @@ export function compareWithLanguageService(
   const accessors = new Map<string, string[]>();
   for (const symbol of inventory.symbols) {
     if (symbol.kind !== 'method' || symbol.containerId === null) continue;
-    const text = program.getSourceFile(resolve(root, symbol.location.file))?.text.slice(symbol.location.start);
+    const text = program.getSourceFile(absolutePath(root, symbol.location.file))?.text.slice(symbol.location.start);
     if (!text || !/^(?:(?:public|protected|private|static|override)\s+)*[gs]et\s/.test(text)) continue;
     const pair = accessors.get(accessorKey(symbol));
     if (pair) pair.push(symbol.id);
@@ -114,7 +119,7 @@ export function compareWithLanguageService(
   const result: Comparison = { compared: 0, references: 0, missing: [], extra: [] };
   for (const symbol of inventory.symbols) {
     if (options.select && !options.select(symbol)) continue;
-    const file = resolve(root, symbol.location.file);
+    const file = absolutePath(root, symbol.location.file);
     const source = program.getSourceFile(file);
     const name = source && nameOf(source, symbol);
     if (!source || !name) continue;
@@ -136,7 +141,7 @@ export function compareWithLanguageService(
       const end = ts.textSpanEnd(span);
       // A call is recorded at its whole callee, such as `box['open']` or `(box.open)`, and TypeScript at the name.
       return (
-        resolve(root, ours.location.file) === reference.fileName &&
+        absolutePath(root, ours.location.file) === reference.fileName &&
         ours.location.start <= span.start &&
         ours.location.end >= end &&
         /^['"`\])!\s]*$/.test(program.getSourceFile(reference.fileName)!.text.slice(end, ours.location.end))
@@ -201,7 +206,7 @@ export function referencingFiles(root: string, inventory: Inventory, symbols: re
 
   const result = new Map<string, ReferencingFiles>();
   for (const symbol of symbols) {
-    const file = resolve(root, symbol.location.file);
+    const file = absolutePath(root, symbol.location.file);
     const source = program.getSourceFile(file);
     const name = source && nameOf(source, symbol);
     if (!source || !name) continue;
