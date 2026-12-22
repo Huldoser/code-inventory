@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Benchmark | code-inventory</title>
+    <meta
+      name="description"
+      content="How code-inventory, fallow and CodeGraph answer the same question about three open-source projects: which files use this function?"
+    />
+    <link rel="icon" href="assets/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="assets/site.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <div class="wrap">
+        <a class="brand" href="index.html"><img src="assets/mark.svg" width="34" height="34" alt="" />code-inventory</a>
+        <nav aria-label="Primary">
+          <a href="guide.html">Guide</a>
+          <a href="reference.html">Reference</a>
+          <a href="benchmark.html" aria-current="page">Benchmark</a>
+          <a href="https://github.com/Huldoser/code-inventory">GitHub</a>
+        </nav>
+      </div>
+    </header>
+    <main id="main" class="wrap layout">
+      <aside>
+        <strong>On this page</strong>
+        <nav aria-label="On this page">
+          <a href="#accuracy">Accuracy</a>
+          <a href="#size">Response size</a>
+          <a href="#others">Where others are better</a>
+          <a href="#method">Method</a>
+          <a href="#run">Run it yourself</a>
+        </nav>
+      </aside>
+      <article>
+        <h1>Which files use this function?</h1>
+        <p class="intro">
+          You need the answer before you change the function, and so does a coding agent. We asked three tools about 60
+          functions and methods in each of three open-source projects, and compared the answers with TypeScript's own
+          search.
+        </p>
+        <h2 id="accuracy">Accuracy</h2>
+        <p>The share of files that use the function which each tool found:</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>Tool</th>
+                <th>hono</th>
+                <th>kysely</th>
+                <th>h3</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>code-inventory</th>
+                <td>100%<br /><small>190 of 190</small></td>
+                <td>100%<br /><small>53 of 53</small></td>
+                <td>98%<br /><small>91 of 93</small></td>
+              </tr>
+              <tr>
+                <th>fallow, type-aware</th>
+                <td>90%<br /><small>171 of 190</small></td>
+                <td>45%<br /><small>24 of 53</small></td>
+                <td>95%<br /><small>88 of 93</small></td>
+              </tr>
+              <tr>
+                <th>CodeGraph</th>
+                <td>76%<br /><small>144 of 190</small></td>
+                <td>70%<br /><small>37 of 53</small></td>
+                <td>95%<br /><small>88 of 93</small></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The gap depends on the code. <code>h3</code> is mostly plain functions, and every tool does well.
+          <code>kysely</code> calls most methods through interfaces and base classes. code-inventory follows those calls
+          to each implementation and marks them <code>possible</code>. CodeGraph follows some of them. fallow doesn't,
+          and says so in its answer.
+        </p>
+        <p>
+          Wrong files are rare. Over all three projects fallow listed none, code-inventory two and CodeGraph seven. A
+          complete answer is harder. These are the questions each tool got exactly right, with no file missing or wrong:
+        </p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>Tool</th>
+                <th>hono</th>
+                <th>kysely</th>
+                <th>h3</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>code-inventory</th>
+                <td>59 of 60</td>
+                <td>60 of 60</td>
+                <td>59 of 60</td>
+              </tr>
+              <tr>
+                <th>fallow, type-aware</th>
+                <td>54 of 60</td>
+                <td>43 of 60</td>
+                <td>55 of 60</td>
+              </tr>
+              <tr>
+                <th>CodeGraph</th>
+                <td>45 of 60</td>
+                <td>49 of 60</td>
+                <td>57 of 60</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          In both of code-inventory's inexact answers, we checked the source and think TypeScript's search is the one
+          that is off. In <code>h3</code> it ignores that a module's own export hides a re-exported one. In
+          <code>hono</code> it stops at an object that holds the function, as in <code>Jwt.verifyWithJwks</code>. We
+          still count them against us.
+        </p>
+        <h2 id="size">Response size</h2>
+        <p>
+          An agent pays for each answer, and for the list of tools it reads at the start of every session. Sizes are in
+          characters, over 13 questions per project:
+        </p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>Tool</th>
+                <th>Typical answer</th>
+                <th>Tool list</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>
+                  code-inventory<br /><small><code>symbol_usages</code></small>
+                </th>
+                <td>981–1,480</td>
+                <td>15,250</td>
+              </tr>
+              <tr>
+                <th>
+                  fallow<br /><small><code>symbol_impact</code></small>
+                </th>
+                <td>3,159–4,958</td>
+                <td>170,357</td>
+              </tr>
+              <tr>
+                <th>
+                  CodeGraph<br /><small><code>codegraph_callers</code>, off by default</small>
+                </th>
+                <td>119–345</td>
+                <td>1,213</td>
+              </tr>
+              <tr>
+                <th>
+                  CodeGraph<br /><small><code>codegraph_explore</code>, its default tool</small>
+                </th>
+                <td>20,110–24,962</td>
+                <td>2,104</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The answers don't hold the same things. code-inventory lists every reference with its line. fallow adds the
+          files affected further away and the tests to run. <code>codegraph_callers</code> lists the calling functions,
+          and <code>codegraph_explore</code> returns source code, which can save the agent from reading files.
+        </p>
+        <h2 id="others">Where others are better</h2>
+        <ul>
+          <li>
+            <strong>First answer.</strong> code-inventory type-checks the project before it answers. That took it 2 to 5
+            seconds here, against 1 to 2 seconds for fallow, and about 1 second for CodeGraph once its index was built,
+            which took another 2 to 3 seconds. Later answers take code-inventory and
+            <code>codegraph_callers</code> about a millisecond. These times come from a busy laptop, so read them as
+            rough.
+          </li>
+          <li>
+            <strong>Other languages.</strong> CodeGraph reads many languages. code-inventory reads JavaScript and
+            TypeScript only.
+          </li>
+          <li>
+            <strong>Cleaning up.</strong> fallow finds dead code, duplication and complexity, and can fix some of it.
+            code-inventory doesn't try to.
+          </li>
+          <li>
+            <strong>Code that isn't built.</strong> code-inventory needs imports to resolve. It reports a test that
+            imports a missing build as <code>unresolved-module</code>. CodeGraph matches such names anyway, and often
+            guesses right.
+          </li>
+          <li>
+            <strong>Editors.</strong> The judge here is the search behind an editor's "find all references". If your
+            agent can already use a TypeScript language server, it can find single references about as well.
+          </li>
+        </ul>
+        <h2 id="method">Method</h2>
+        <p>The projects, with dependencies installed but nothing built:</p>
+        <ul>
+          <li>
+            <a href="https://github.com/honojs/hono/tree/e85c476c9122ce509be4d42e0f0500d45df02597">honojs/hono</a> at
+            <code>e85c476</code>
+          </li>
+          <li>
+            <a href="https://github.com/kysely-org/kysely/tree/ed80b2c83e179a1eed486a4a7483a5785eeff776"
+              >kysely-org/kysely</a
+            >
+            at <code>ed80b2c</code>
+          </li>
+          <li>
+            <a href="https://github.com/h3js/h3/tree/238aa8ae9ec53ed0a70d37df9f0e525daaf62b1e">h3js/h3</a> at
+            <code>238aa8a</code>
+          </li>
+        </ul>
+        <p>
+          We chose <code>kysely</code> and <code>h3</code> before seeing any results. We used <code>hono</code> while
+          improving code-inventory, so that column favours us. The versions are code-inventory 0.11, fallow 3.59.1 with
+          <code>--type-aware --symbol-impact</code>, and CodeGraph 1.6.7 with <code>callers</code>.
+        </p>
+        <p>
+          The questions are exported functions and the methods of exported classes, picked evenly across each project's
+          production code. The judge is the TypeScript 6 language service. code-inventory uses the TypeScript 7
+          compiler, so the two share a type system but not this search. Some rules keep the comparison fair:
+        </p>
+        <ul>
+          <li>The file that declares the function doesn't count, and neither does a file that only imports it.</li>
+          <li>
+            A use through an interface or base class counts. Another class that declares or uses its own version of the
+            method doesn't, although an editor lists it.
+          </li>
+          <li>
+            Files that TypeScript can't judge don't count for any tool: those outside the project's config, and those
+            whose imports don't resolve.
+          </li>
+          <li>
+            A question that a tool can't answer counts as nothing found. That happened to fallow once for
+            <code>hono</code> and three times for <code>h3</code>.
+          </li>
+          <li>When CodeGraph links a method to its interface, the script asks about the interface too.</li>
+        </ul>
+        <p>
+          We settled these rules after looking at early results. An editor's list also holds other classes' versions of
+          a method, which aren't uses of the one you asked about, and that hid real mistakes. So that you can judge the
+          effect, this is the share each tool finds of the editor's full list:
+        </p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr>
+                <th>Tool</th>
+                <th>hono</th>
+                <th>kysely</th>
+                <th>h3</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>code-inventory</th>
+                <td>95%</td>
+                <td>23%</td>
+                <td>95%</td>
+              </tr>
+              <tr>
+                <th>fallow, type-aware</th>
+                <td>85%</td>
+                <td>11%</td>
+                <td>92%</td>
+              </tr>
+              <tr>
+                <th>CodeGraph</th>
+                <td>72%</td>
+                <td>16%</td>
+                <td>92%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h2 id="run">Run it yourself</h2>
+        <p>
+          The script is
+          <a href="https://github.com/Huldoser/code-inventory/blob/main/scripts/benchmark.ts"
+            ><code>scripts/benchmark.ts</code></a
+          >. Add <code>--verbose</code> to see every mistake, ours included.
+        </p>
+        <pre><code>npm ci --ignore-scripts --no-audit
+npm run build
+codegraph init ../kysely
+cd ../kysely
+node ../code-inventory/scripts/benchmark.ts . --verbose \
+  --fallow fallow --fallow-mcp fallow-mcp --codegraph codegraph</code></pre>
+      </article>
+    </main>
+    <footer>
+      <div class="wrap">
+        code-inventory · <a href="https://github.com/Huldoser/code-inventory/blob/main/LICENSE">MIT license</a>
+      </div>
+    </footer>
+  </body>
+</html>

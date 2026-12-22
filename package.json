@@ -3,7 +3,7 @@
   "version": "0.10.0",
   "license": "MIT",
   "type": "module",
-  "description": "Static code inventory for JavaScript and TypeScript. Find symbol usages and trace paths from entry points.",
+  "description": "What breaks if I change this? Find what uses a JavaScript or TypeScript symbol, and what a change affects, with the line behind every claim. CLI, library and MCP server.",
   "homepage": "https://huldoser.github.io/code-inventory/",
   "repository": {
     "type": "git",
@@ -19,6 +19,11 @@
     "code-inventory",
     "code-intelligence",
     "reachability",
+    "impact-analysis",
+    "find-references",
+    "call-graph",
+    "mcp",
+    "mcp-server",
     "cli"
   ],
   "engines": {

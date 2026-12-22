@@ -237,6 +237,28 @@ article dd {
 article pre {
   margin: 0.9rem 0 1.25rem;
 }
+.table {
+  overflow-x: auto;
+  margin: 0.9rem 0 1.25rem;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.55rem 0.9rem 0.55rem 0;
+  border-bottom: 1px solid var(--edge);
+}
+td {
+  font-variant-numeric: tabular-nums;
+}
+small {
+  color: var(--muted);
+  font-weight: 400;
+}
 footer {
   border-top: 1px solid var(--edge);
   padding: 1.2rem 0;

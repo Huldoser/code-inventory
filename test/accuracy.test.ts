@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { findings, moduleCycles, scan, usages } from '../src/index.ts';
-import { compareWithLanguageService } from './language-service.ts';
+import { compareWithLanguageService } from '../scripts/language-service.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const fixture = resolve(import.meta.dirname, 'fixtures/resolution');

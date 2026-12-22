@@ -19,6 +19,7 @@
         <nav aria-label="Primary">
           <a href="guide.html">Guide</a>
           <a href="reference.html" aria-current="page">Reference</a>
+          <a href="benchmark.html">Benchmark</a>
           <a href="https://github.com/Huldoser/code-inventory">GitHub</a>
         </nav>
       </div>
@@ -90,8 +91,8 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             container chain, kind, and normalized name so line shifts do not churn unchanged symbols), export changes,
             newly introduced and resolved absent-reference findings, and diagnostic code deltas. Supports summary,
             Markdown (escaping source-controlled strings for PR/CI reports), and JSON output, plus
-            <code>--output</code> and <code>--strict</code> (exit code 2 when <code>after.completeness</code> is
-            <code>partial</code>). Cannot be combined with entry options, <code>--include-reads</code>,
+            <code>--output</code> and <code>--strict</code> (exit code 2 when the <code>after</code> scan is
+            <a href="#exit-codes">broken</a>). Cannot be combined with entry options, <code>--include-reads</code>,
             <code>--symbol</code>, <code>--path</code>, <code>--callers</code>, <code>--callees</code>,
             <code>--depth</code>, <code>--cycles</code>, <code>--check-boundaries</code>, <code>--deps</code>, or
             <code>--changed-since</code>.
@@ -115,10 +116,10 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             <code>summary</code>, <code>markdown</code>, <code>json</code> (<code>schemaVersion</code> 1,
             <code>kind: 'boundary-report'</code>), and <code>sarif</code> output, works with <code>--from</code> +
             <code>--config</code> and <code>--baseline</code>, and sets exit code 2 when combined with
-            <code>--strict</code> and violations exist (or the scan is partial). Cannot be combined with entry options,
-            <code>--include-reads</code>, <code>--symbol</code>, <code>--path</code>, <code>--callers</code>,
-            <code>--callees</code>, <code>--depth</code>, <code>--cycles</code>, <code>--deps</code>,
-            <code>--changed-since</code>, or <code>--diff</code>. Library callers can use
+            <code>--strict</code> and violations exist (or the scan is <a href="#exit-codes">broken</a>). Cannot be
+            combined with entry options, <code>--include-reads</code>, <code>--symbol</code>, <code>--path</code>,
+            <code>--callers</code>, <code>--callees</code>, <code>--depth</code>, <code>--cycles</code>,
+            <code>--deps</code>, <code>--changed-since</code>, or <code>--diff</code>. Library callers can use
             <code>checkBoundaries(inventory, config)</code>.
           </dd>
           <dt><code>--deps</code></dt>
@@ -149,9 +150,10 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             <code>baseline: { snapshotId, suppressed }</code> in the output report, works with <code>--from</code> and
             <code>--format sarif</code> (and renders only new cycles for <code>--cycles --format mermaid|dot</code>),
             and sets exit code 2 under <code>--strict</code> when new boundary violations, new cycles, or new
-            <code>unlisted</code>/<code>devInProduction</code> dependency findings remain (or when the scan is partial).
-            Library callers can use <code>loadBaselineReport()</code>, <code>filterBoundariesBaseline()</code>,
-            <code>filterCyclesBaseline()</code>, and <code>filterDepsBaseline()</code>.
+            <code>unlisted</code>/<code>devInProduction</code> dependency findings remain (or when the scan is
+            <a href="#exit-codes">broken</a>). Library callers can use <code>loadBaselineReport()</code>,
+            <code>filterBoundariesBaseline()</code>, <code>filterCyclesBaseline()</code>, and
+            <code>filterDepsBaseline()</code>.
           </dd>
           <dt><code>--project config</code></dt>
           <dd>
@@ -170,8 +172,8 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             Skip TypeScript’s <code>getSemanticDiagnostics()</code> pass for faster call-graph and impact scans on large
             repositories. Declarations, references, module edges, and syntactic/options diagnostics are still collected,
             and the snapshot is explicitly marked <code>completeness: 'partial'</code> with a
-            <code>typecheck-skipped</code> diagnostic so callers and <code>--strict</code> know type errors were
-            omitted. Cannot be combined with <code>--from</code>. Library callers can pass
+            <code>typecheck-skipped</code> diagnostic so readers know type errors were not collected. It doesn't fail
+            <code>--strict</code>. Cannot be combined with <code>--from</code>. Library callers can pass
             <code>scan(root, { skipTypecheck: true })</code>.
           </dd>
           <dt><code>--symbol name-or-id</code></dt>
@@ -365,9 +367,11 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           <dd>Write the result to a new file. An existing path produces an error.</dd>
           <dt><code>--strict</code></dt>
           <dd>
-            Set exit code 2 after writing the report when a scan is partial, boundary violations are found
-            (<code>--check-boundaries</code>), or newly introduced baselined <code>--cycles</code> /
-            <code>--deps</code> findings remain. See <a href="#exit-codes">exit codes</a>.
+            Set exit code 2 after writing the report when it has something to fix: boundary violations
+            (<code>--check-boundaries</code>), module cycles (<code>--cycles</code>), unlisted or
+            <code>devInProduction</code> dependencies (<code>--deps</code>), or a broken scan. With
+            <code>--baseline</code>, only new findings count. See <a href="#exit-codes">exit codes</a> for what breaks a
+            scan.
           </dd>
           <dt><code>-h</code>, <code>--help</code></dt>
           <dd>Print usage and exit.</dd>
@@ -470,11 +474,7 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             the snapshot <code>partial</code> with a <code>typecheck-skipped</code> diagnostic.
           </dd>
           <dt><code>strict</code> (<code>boolean</code>)</dt>
-          <dd>
-            Exit with code 2 on partial scans, boundary violations (<code>--check-boundaries</code>), or newly
-            introduced baselined <code>--cycles</code> / <code>--deps</code> findings when enabled in either config or
-            CLI (<code>--strict</code>).
-          </dd>
+          <dd>Exit with code 2 on findings or a broken scan, like <code>--strict</code> on the CLI.</dd>
           <dt><code>boundaries</code> (<code>{ rules?, noCycles?, includeTypeOnlyCycles? }</code>)</dt>
           <dd>
             Declarative architecture rules checked by <code>--check-boundaries</code> and the
@@ -493,8 +493,8 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           <code>mcp</code>, pass a path prefix such as <code>code-inventory ./mcp</code>.
         </p>
         <p>
-          For the standalone MCP Registry server package (<code>io.github.Huldoser/code-inventory</code>) offering 15
-          read-only tools for Claude Code, Cursor, VS Code, and Codex, see
+          For the standalone MCP Registry server package (<code>io.github.Huldoser/code-inventory</code>) offering the
+          same read-only tools for Claude Code, Cursor, VS Code, and Codex, see
           <a href="https://github.com/Huldoser/code-inventory-mcp"><code>code-inventory-mcp</code></a
           >.
         </p>
@@ -519,27 +519,37 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           <code>server.close()</code> (or use <code>using server = createMcpServer(...)</code>) when using
           <code>createMcpServer()</code> programmatically to release incremental scanner processes and watchers.
         </p>
+        <p>
+          Responses are compact JSON made to fit in a model's context. Locations are
+          <code>file:line:column</code> strings, and <code>diagnostics</code> holds counts (<code>total</code>,
+          <code>blocking</code> for those that fail <code>--strict</code>, and <code>byCode</code>). A response over
+          30,000 characters keeps the first items of its largest lists and reports each list's <code>total</code> and
+          <code>returned</code> under <code>shortened</code>. Tools with <code>limit</code> (default 100, max 500) and
+          <code>offset</code> return <code>total</code> and <code>returned</code> for paging. Use the CLI with
+          <code>--format json</code> for full reports.
+        </p>
         <dl>
           <dt><code>scan_summary</code></dt>
           <dd>
             Returns <code>snapshotId</code>, <code>completeness</code>, file/symbol/reference/direct-call counts,
-            finding totals, diagnostics count and breakdown by code, and <code>limitations</code>.
+            finding totals, diagnostic counts (total, blocking, and by code), and <code>limitations</code>.
           </dd>
           <dt><code>list_symbols</code></dt>
           <dd>
             Filters declarations by optional <code>query</code> (case-insensitive name substring), <code>kind</code>,
-            <code>file</code> (exact or substring path), <code>scope</code>, <code>exportedOnly</code>, and
-            <code>limit</code> (default 100, max 500).
+            <code>file</code> (exact or substring path), <code>scope</code>, and <code>exportedOnly</code>, with
+            <code>limit</code> and <code>offset</code>.
           </dd>
           <dt><code>symbol_usages</code></dt>
           <dd>
-            Requires <code>symbol</code> (exact unique name or snapshot ID). Returns resolved references, counts, and
-            snapshot diagnostics.
+            Requires <code>symbol</code> (exact unique name or snapshot ID). Returns the symbol, its counts, and its
+            references, with optional <code>scope</code>, <code>limit</code>, and <code>offset</code>. Counts always
+            cover every scope.
           </dd>
           <dt><code>list_findings</code></dt>
           <dd>
             Lists <code>no-references-found</code> and <code>exported-without-local-usage</code> findings enriched with
-            symbol metadata, with optional <code>kind</code> and <code>limit</code> (default 100, max 500).
+            symbol metadata, with optional <code>kind</code>, <code>limit</code>, and <code>offset</code>.
           </dd>
           <dt><code>callers</code>, <code>callees</code></dt>
           <dd>
@@ -552,7 +562,8 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             <code>entryExports</code>, <code>includeReads</code>, <code>packageEntries</code>,
             <code>workspaceEntries</code>, <code>nextRoutes</code>, <code>nextApp</code>, and <code>presets</code>.
             Falls back to entry defaults from <code>code-inventory.json</code> when no entry-selecting arguments are
-            passed.
+            passed. Returns counts, the named declarations with no known path (with <code>readFrom</code> when reached
+            code reads them), and <code>unreachedFiles</code>.
           </dd>
           <dt><code>entry_path</code></dt>
           <dd>
@@ -600,6 +611,16 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             Compares a required saved <code>schemaVersion</code> 1 inventory JSON snapshot (<code>beforePath</code>)
             against either the live scanned directory or an optional second saved snapshot (<code>afterPath</code>).
           </dd>
+          <dt><code>list_diagnostics</code></dt>
+          <dd>
+            Lists what the scan could not resolve, filtered by optional <code>code</code>, <code>file</code> (exact or
+            substring path), and <code>blockingOnly</code>, with <code>limit</code> and <code>offset</code>.
+          </dd>
+          <dt><code>scaffold_config</code></dt>
+          <dd>
+            Returns a recommended <code>code-inventory.json</code> for <code>directory</code> with the reason for each
+            setting, like <code>code-inventory init --stdout</code>. It writes nothing.
+          </dd>
         </dl>
         <h2 id="ci">CI and GitHub Actions</h2>
         <p>
@@ -626,11 +647,26 @@ node dist/cli.js mcp [directory] [options]</code></pre>
             An invalid option, failed query, or read or write error sends an explanation to stderr. Stop before
             consuming output. In particular, an existing <code>--output</code> file may be from an earlier run.
           </dd>
-          <dt><code>2</code> · Strict check failed (partial scan, boundary violations, or new baselined findings)</dt>
+          <dt><code>2</code> · Strict check failed (findings, or a broken scan)</dt>
           <dd>
-            Read the report from stdout or the new file named by <code>--output</code>. Inspect its diagnostics,
-            boundary violations, or newly introduced baselined cycles/dependency findings before using the results. A
-            complete scan with no violations under <code>--strict</code> exits with 0.
+            Read the report from stdout or the new file named by <code>--output</code>. With <code>--strict</code>,
+            these fail:
+            <ul>
+              <li>
+                boundary violations, module cycles, and unlisted or <code>devInProduction</code> dependencies in the
+                matching report, or only the new ones with <code>--baseline</code>;
+              </li>
+              <li>source or configuration that doesn't parse;</li>
+              <li>
+                modules, type packages, or files that can't be found, such as <code>unresolved-module</code>. Installing
+                dependencies before the scan usually fixes these.
+              </li>
+            </ul>
+            Ordinary dynamic code doesn't fail the check, even though it makes the scan <code>partial</code>:
+            <code>unresolved-call</code>, <code>mutable-binding</code>, <code>dynamic-module</code>,
+            <code>typecheck-skipped</code>, and type errors. The summary shows how many diagnostics fail:
+            <code>Analysis: partial; 21 diagnostics (2 fail --strict)</code>. To require a complete scan, check that
+            <code>completeness</code> is <code>complete</code> in the JSON report. Before 0.11, any partial scan failed.
           </dd>
         </dl>
         <h2 id="projects">Project selection</h2>
@@ -687,12 +723,23 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           re-exports, and JSX. An import or re-export alias contributes one reference even if no code uses the binding.
           A call inside a loop contributes one direct call site. An explicit constructor and its class each receive a
           relationship for the same construction site. Distinct callers count the containing declarations of call and
-          construction sites, grouping top-level sites by module.
+          construction sites, grouping top-level sites by module. Reading a getter or writing a setter counts as a call
+          to it.
+        </p>
+        <p>
+          A call through an interface, a base class, a union, or a reassigned binding can run any of several
+          implementations. Each known one gets a reference with <code>dispatch: 'possible'</code>, counted in
+          <code>possibleCallSites</code> and left out of <code>directCallSites</code>. Callers, callees, entry paths,
+          and change impact follow these references, mark each such step as possible, and prefer a certain path of the
+          same length.
         </p>
         <p>
           <code>findings()</code> separates local declarations without meaningful usage from exports without local
           usage. Imports and re-exports alone do not count as meaningful usage. Export visibility includes exports
-          anywhere in the analyzed source. Review the package’s entry points to determine which exports it exposes.
+          anywhere in the analyzed source. Review the package’s entry points to determine which exports it exposes. Two
+          kinds of declaration are never findings: anonymous functions, which nothing can refer to by name, and members
+          that a type outside the analyzed source requires (<code>externalContract: true</code>), such as the
+          <code>get</code> of a <code>ProxyHandler</code>.
         </p>
         <h2 id="snapshot">JSON snapshot</h2>
         <dl>
@@ -899,23 +946,24 @@ node dist/cli.js mcp [directory] [options]</code></pre>
         <p>
           TS-prefixed codes are compiler diagnostics. <code>typecheck-skipped</code> indicates that
           <code>--skip-typecheck</code> omitted semantic type checking. unresolved-module and dynamic-module identify
-          missing module edges. unresolved-call, mutable-binding and accessor-dispatch identify uncertainty about
-          invocation targets. Inspect the diagnostic location alongside the usage or path. Scope is snapshot-wide, so a
-          partial scan can still contain individually verifiable calls. The inventory summary groups diagnostics by
-          code.
+          missing module edges. unresolved-call and mutable-binding identify uncertainty about invocation targets, as
+          accessor-dispatch does in reports made before 0.11. Inspect the diagnostic location alongside the usage or
+          path. Scope is snapshot-wide, so a partial scan can still contain individually verifiable calls. The inventory
+          summary groups diagnostics by code.
         </p>
         <h2 id="boundaries">Analysis limits</h2>
         <p>
           Scanning reads source and configuration without executing modules, tests, or configuration scripts. Parse
-          errors, unresolved imports or calls, computed module paths, accessors, and mutable function bindings can
-          produce diagnostics. Implicit getter and setter dispatch, reflection, and framework conventions can hide
+          errors, unresolved imports or calls, computed module paths, and reassigned function bindings can produce
+          diagnostics. Reflection, framework conventions, calls to a function that another function returned, and
+          functions unpacked by an assignment such as <code>({ load } = await import('./store.js'))</code> can hide
           usages. The adapter uses Microsoft’s native TypeScript 7 compiler (7.1.2) via its modular synchronous
           programmatic API.
         </p>
         <p>
-          Reachability follows direct calls, construction, JSX elements, static imports and re-exports, and literal
-          dynamic imports or requires in their containing scope. By default, <code>read</code> references from reached
-          code (such as callbacks or handler registrations) are surfaced separately in
+          Reachability follows direct and possible calls, construction, JSX elements, static imports and re-exports, and
+          literal dynamic imports or requires in their containing scope. By default, <code>read</code> references from
+          reached code (such as callbacks or handler registrations) are surfaced separately in
           <code>indirectlyReferenced</code> without marking their targets reachable; pass
           <code>--include-reads</code> (or <code>includeReads: true</code>) to traverse them. It skips explicit
           type-only module edges. Emitted JavaScript may omit other imports too. Conditional branches can contribute

@@ -17,17 +17,10 @@ export interface Comparison {
   extra: Mismatch[];
 }
 
-/**
- * Compare an inventory with TypeScript's own find-references, which editors use. TypeScript 6 runs it, so the
- * reference implementation shares no code with the scanner's TypeScript 7 adapter.
- */
-export function compareWithLanguageService(
-  root: string,
-  inventory: Inventory,
-  options: { config?: string; select?: (symbol: CodeSymbol) => boolean } = {},
-): Comparison {
-  const configPath = resolve(root, options.config ?? 'tsconfig.json');
-  const config = ts.parseJsonConfigFileContent(
+/** Open a project in the TypeScript 6 language service, limited to the files the inventory analyzed. */
+export function languageService(root: string, inventory: Inventory, config = 'tsconfig.json') {
+  const configPath = resolve(root, config);
+  const parsed = ts.parseJsonConfigFileContent(
     ts.readConfigFile(configPath, ts.sys.readFile).config ?? {},
     ts.sys,
     root,
@@ -36,7 +29,7 @@ export function compareWithLanguageService(
     .filter((file) => file.status === 'analyzed' && /\.[cm]?[jt]sx?$/.test(file.path))
     .map((file) => resolve(root, file.path));
   const settings: ts.CompilerOptions = {
-    ...config.options,
+    ...parsed.options,
     allowJs: true,
     noEmit: true,
     composite: false,
@@ -59,6 +52,19 @@ export function compareWithLanguageService(
     directoryExists: ts.sys.directoryExists,
     getDirectories: ts.sys.getDirectories,
   });
+  return { service, files, selected: parsed.fileNames };
+}
+
+/**
+ * Compare an inventory with TypeScript's own find-references, which editors use. TypeScript 6 runs it, so the
+ * reference implementation shares no code with the scanner's TypeScript 7 adapter.
+ */
+export function compareWithLanguageService(
+  root: string,
+  inventory: Inventory,
+  options: { config?: string; select?: (symbol: CodeSymbol) => boolean } = {},
+): Comparison {
+  const { service, files } = languageService(root, inventory, options.config);
   const program = service.getProgram()!;
   const analyzed = new Set(files);
   const byTarget = new Map<string, Inventory['references']>();
@@ -152,6 +158,97 @@ export function compareWithLanguageService(
       });
   }
   return result;
+}
+
+export interface ReferencingFiles {
+  /** Files that use the symbol, itself or through a type its class extends or implements. */
+  used: Set<string>;
+  /** Files that only import, re-export or declare the symbol, which are neither right nor wrong as an answer. */
+  mentioned: Set<string>;
+  /** Every file an editor lists, including sibling classes that declare or use a member of the same interface. */
+  listed: Set<string>;
+}
+
+/** List the other files that refer to each symbol, according to the search behind an editor's "find all references". */
+export function referencingFiles(root: string, inventory: Inventory, symbols: readonly CodeSymbol[]) {
+  const { service, files } = languageService(root, inventory);
+  const program = service.getProgram()!;
+  const checker = program.getTypeChecker();
+  const analyzed = new Set(files);
+
+  /** Walk down to a position and return its ancestors, outermost first. */
+  const nodesAt = (file: string, position: number): ts.Node[] => {
+    const nodes: ts.Node[] = [];
+    for (let node: ts.Node | undefined = program.getSourceFile(file); node;) {
+      nodes.push(node);
+      node = ts.forEachChild(node, (child) => (child.pos <= position && position < child.end ? child : undefined));
+    }
+    return nodes;
+  };
+  const typeAt = (file: string, position: number): ts.Node | undefined =>
+    nodesAt(file, position).findLast((node) => ts.isClassLike(node) || ts.isInterfaceDeclaration(node));
+  /** Add a class and everything it extends or implements. */
+  const collectParents = (type: ts.Node, parents: Set<ts.Node>): Set<ts.Node> => {
+    if (parents.has(type) || !(ts.isClassLike(type) || ts.isInterfaceDeclaration(type))) return parents;
+    parents.add(type);
+    for (const { expression } of type.heritageClauses?.flatMap((clause) => [...clause.types]) ?? []) {
+      let symbol = checker.getSymbolAtLocation(expression);
+      if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+      for (const declaration of symbol?.declarations ?? []) collectParents(declaration, parents);
+    }
+    return parents;
+  };
+
+  const result = new Map<string, ReferencingFiles>();
+  for (const symbol of symbols) {
+    const file = resolve(root, symbol.location.file);
+    const source = program.getSourceFile(file);
+    const name = source && nameOf(source, symbol);
+    if (!source || !name) continue;
+    const start = name.getStart(source);
+    const owner = symbol.kind === 'method' ? typeAt(file, start) : undefined;
+    const parents = owner && collectParents(owner, new Set());
+    const found: ReferencingFiles = { used: new Set(), mentioned: new Set(), listed: new Set() };
+    for (const { definition, references } of service.findReferences(file, start) ?? []) {
+      const definedIn = parents && typeAt(definition.fileName, definition.textSpan.start);
+      const related = !parents || !definedIn || parents.has(definedIn);
+      for (const reference of references) {
+        if (reference.fileName === file || reference.isDefinition || !analyzed.has(reference.fileName)) continue;
+        const path = relative(root, reference.fileName).replaceAll('\\', '/');
+        const nodes = nodesAt(reference.fileName, reference.textSpan.start);
+        // A position before its innermost node's first token is inside a comment.
+        if (nodes.at(-1)!.getStart() > reference.textSpan.start) continue;
+        if (nodes.some((node) => ts.isImportDeclaration(node) || ts.isExportDeclaration(node))) {
+          found.mentioned.add(path);
+          continue;
+        }
+        found.listed.add(path);
+        if (!related) continue;
+        if (isDeclarationName(nodes.at(-1)!)) found.mentioned.add(path);
+        else found.used.add(path);
+      }
+    }
+    for (const path of found.used) found.mentioned.delete(path);
+    result.set(symbol.id, found);
+  }
+  return result;
+}
+
+function isDeclarationName(node: ts.Node): boolean {
+  const { parent } = node;
+  return (
+    (ts.isClassElement(parent) ||
+      ts.isTypeElement(parent) ||
+      ts.isFunctionDeclaration(parent) ||
+      ts.isPropertyAssignment(parent)) &&
+    parent.name === node
+  );
+}
+
+/** List the files that a project's TypeScript config selects. */
+export function configuredFiles(root: string, inventory: Inventory): Set<string> {
+  const { selected } = languageService(root, inventory);
+  return new Set([...selected].map((file) => relative(root, file).replaceAll('\\', '/')));
 }
 
 /** Find the identifier that names a declaration. Anonymous functions and constructors have none. */

@@ -19,6 +19,7 @@
         <nav aria-label="Primary">
           <a href="guide.html" aria-current="page">Guide</a>
           <a href="reference.html">Reference</a>
+          <a href="benchmark.html">Benchmark</a>
           <a href="https://github.com/Huldoser/code-inventory">GitHub</a>
         </nav>
       </div>
@@ -170,19 +171,16 @@ npx code-inventory init . --stdout</code></pre>
         <p>
           The server backs each resolved directory and scan configuration with an incremental
           <code>createScanner()</code> session (backed by the native TypeScript 7 compiler and released on
-          <code>server.close()</code>) so repeated questions across all 14 read-only tools (<code>scan_summary</code>,
-          <code>list_symbols</code>, <code>symbol_usages</code>, <code>list_findings</code>, <code>callers</code>,
-          <code>callees</code>, <code>reachability</code>, <code>entry_path</code>, <code>change_impact</code>,
-          <code>module_cycles</code>, <code>check_boundaries</code>, <code>dependency_audit</code>,
-          <code>module_graph</code>, and <code>diff_inventories</code>) answer immediately. Pass
-          <code>refresh: true</code> to refresh incrementally after editing files (or start the server with
-          <code>--watch</code> to mark cached snapshots dirty automatically on file edits);
-          <code>change_impact</code> refreshes automatically by default. See the
+          <code>server.close()</code>) so follow-up questions to its 16 read-only tools don't scan again. Start with
+          <code>symbol_usages</code> to see where a symbol is used and <code>change_impact</code> to see what an edit
+          affects. Answers are kept short enough for a model's context. Pass <code>refresh: true</code> to refresh
+          incrementally after editing files (or start the server with <code>--watch</code> to mark cached snapshots
+          dirty automatically on file edits); <code>change_impact</code> refreshes automatically by default. See the
           <a href="reference.html#mcp">MCP server reference</a> for options and tool schemas.
         </p>
         <p>
-          For the standalone MCP Registry package (<code>io.github.Huldoser/code-inventory</code>) with 15 read-only
-          tools packaged for Claude Code, Cursor, VS Code, and Codex, see
+          For the standalone MCP Registry package (<code>io.github.Huldoser/code-inventory</code>) with the same tools
+          packaged for Claude Code, Cursor, VS Code, and Codex, see
           <a href="https://github.com/Huldoser/code-inventory-mcp"><code>code-inventory-mcp</code></a
           >.
         </p>
@@ -204,8 +202,8 @@ npx code-inventory . --check-boundaries --baseline baseline.json --format sarif 
         <p>After building from source, scan the CLI itself from the repository root.</p>
         <pre><code>node dist/cli.js . --project tsconfig.build.json --entry src/cli.ts --format markdown</code></pre>
         <pre><code>Entry files: src/cli.ts
-183 reachable declarations, 320 with no known path (6 referenced via read from reached code)
-Analysis: partial; 21 diagnostics</code></pre>
+284 reachable declarations, 429 with no known path (361 anonymous, 12 referenced via read from reached code)
+Analysis: partial; 38 diagnostics</code></pre>
         <p>
           In the paths section, follow the call from the entry module to <code>main()</code> in <code>src/cli.ts</code>,
           then from <code>main()</code> to <code>scan()</code>. Each step’s file and line number points to the call site
@@ -215,7 +213,8 @@ Analysis: partial; 21 diagnostics</code></pre>
           Run the same query with <code>--format json</code> to inspect <code>diagnostics</code>. The
           <code>unresolved-call</code> entries point to dynamic or callback invocations (such as calls through
           <code>rules.excluded</code> or <code>addCompilerDiagnostic</code>) that the scanner cannot tie to a single
-          concrete declaration. Adding <code>--strict</code> still emits the report and sets exit code 2.
+          concrete declaration. They are normal in dynamic code, so <code>--strict</code> doesn't fail on them. It does
+          fail when a module or type package is missing; the analysis line then says how many diagnostics fail.
         </p>
         <p>
           Callbacks passed to array helpers like <code>.map()</code> or <code>.sort(compare)</code> appear under
