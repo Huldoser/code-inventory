@@ -20,6 +20,7 @@ import {
   reachabilityMermaid,
 } from './cycles.ts';
 import { dependencyAudit, depsMarkdown, depsText } from './deps.ts';
+import { analysisLine, blockingDiagnostics } from './diagnostics.ts';
 import { diffInventories, diffMarkdown, diffText } from './diff.ts';
 import type { Inventory } from './model.ts';
 import { frameworkEntries } from './framework-entries.ts';
@@ -519,7 +520,7 @@ async function main(): Promise<void> {
           skipTypecheck: Boolean(values['skip-typecheck'] || loadedConfig?.skipTypecheck),
         });
   let output: string;
-  let strictFailure = inventory.completeness === 'partial';
+  let strictFailure = blockingDiagnostics(inventory.diagnostics).length > 0;
   if (beforeInventory !== null) {
     const report = diffInventories(beforeInventory, inventory);
     output =
@@ -549,12 +550,7 @@ async function main(): Promise<void> {
       values.baseline !== undefined
         ? filterDepsBaseline(rawReport, loadBaselineReport(values.baseline, 'dependency-audit'))
         : rawReport;
-    if (
-      values.baseline !== undefined &&
-      report.packages.some((pkg) => pkg.unlisted.length > 0 || pkg.devInProduction.length > 0)
-    ) {
-      strictFailure = true;
-    }
+    if (report.packages.some((pkg) => pkg.unlisted.length > 0 || pkg.devInProduction.length > 0)) strictFailure = true;
     output =
       values.format === 'json'
         ? JSON.stringify(report, null, 2) + '\n'
@@ -569,7 +565,7 @@ async function main(): Promise<void> {
       values.baseline !== undefined
         ? filterCyclesBaseline(rawReport, loadBaselineReport(values.baseline, 'module-cycles'))
         : rawReport;
-    if (values.baseline !== undefined && report.cycles.length > 0) strictFailure = true;
+    if (report.cycles.length > 0) strictFailure = true;
     output =
       values.format === 'json'
         ? JSON.stringify(report, null, 2) + '\n'
@@ -674,8 +670,7 @@ async function main(): Promise<void> {
                 ? reachabilityDot(paths, inventory)
                 : reachabilityText(paths, values.format === 'markdown')
             : selected
-              ? usageText(selected) +
-                `Analysis: ${inventory.completeness}; ${inventory.diagnostics.length} diagnostics\n`
+              ? usageText(selected) + analysisLine(inventory) + '\n'
               : values.format === 'sarif'
                 ? JSON.stringify(inventorySarif(inventory), null, 2) + '\n'
                 : values.format === 'mermaid'

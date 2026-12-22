@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { analysisLine } from './diagnostics.ts';
 import { sourceExtension } from './discovery.ts';
 import type { CodeSymbol, Inventory, Reference } from './model.ts';
-import { escapeMarkdown } from './report.ts';
+import { certainFirst } from './query.ts';
+import { diagnosticsMarkdown, escapeMarkdown } from './report.ts';
 
 function git(directory: string, ...args: string[]): string {
   return execFileSync('git', ['--literal-pathspecs', ...args], {
@@ -128,7 +130,7 @@ function referenceGroups(references: Reference[], byId: Map<string, CodeSymbol>)
       group = { label: `[${ref.scope}] ${label}`, sites: [] };
       groups.set(key, group);
     }
-    group.sites.push(`${ref.kind} ${file}:${line}:${column}`);
+    group.sites.push(`${ref.dispatch ? `${ref.dispatch} ` : ''}${ref.kind} ${file}:${line}:${column}`);
   }
   return Array.from(groups.values());
 }
@@ -275,7 +277,7 @@ export function changeImpact(directory: string, base: string, inventory: Invento
     const source = readTargetSource(path, file.path);
     mapHunks(patch, file.path, source, symbolsByFile.get(file.path) ?? [], changed, notes);
   }
-  const byTarget = groupBy(inventory.references, (ref) => ref.targetId);
+  const byTarget = groupBy(certainFirst(inventory.references), (ref) => ref.targetId);
   return {
     schemaVersion: 1 as const,
     kind: 'change-impact' as const,
@@ -313,12 +315,7 @@ export function changeImpactText(report: ChangeImpact, inventory: Inventory): st
     }
   }
   if (!report.changes.length && !report.notes.length) lines.push('No tracked source changes.');
-  return [
-    ...lines,
-    ...report.notes.map(noteText),
-    `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
-    '',
-  ].join('\n');
+  return [...lines, ...report.notes.map(noteText), analysisLine(report), ''].join('\n');
 }
 
 /** Render a change-impact report as Markdown suitable for pull request comments or CI summaries. */
@@ -329,7 +326,7 @@ export function changeImpactMarkdown(report: ChangeImpact, inventory: Inventory)
     '',
     `Snapshot: ${report.snapshotId}`,
     '',
-    `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
+    analysisLine(report),
     '',
     '## Changed declarations',
   ];
@@ -369,12 +366,7 @@ export function changeImpactMarkdown(report: ChangeImpact, inventory: Inventory)
     '',
     '## Diagnostics',
     '',
-    ...(report.diagnostics.length
-      ? report.diagnostics.map(
-          (diagnostic) =>
-            `- ${escapeMarkdown(diagnostic.code)}${diagnostic.location ? ` at ${escapeMarkdown(diagnostic.location.file)}:${diagnostic.location.line}` : ''}: ${escapeMarkdown(diagnostic.message)}`,
-        )
-      : ['No diagnostics.']),
+    ...diagnosticsMarkdown(report.diagnostics),
     '',
   );
   return lines.join('\n');

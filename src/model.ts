@@ -21,6 +21,10 @@ export interface CodeSymbol {
   containerId: string | null;
   scope: Scope;
   exportedAs: string[];
+  /** Set when a type declared outside the analyzed source requires this member, so outside code may call it. */
+  externalContract?: true;
+  /** Set for a function or class expression whose name is visible only inside itself, as in `return function f() {}`. */
+  inline?: true;
 }
 
 /** A resolved source occurrence. Call sites do not represent invocation counts. */
@@ -30,6 +34,11 @@ export interface Reference {
   location: Location;
   callerId: string | null;
   scope: Scope;
+  /**
+   * Set when the target is one of several declarations that may run here: an implementation reached through an
+   * interface, base class or union, or the first value of a reassigned binding. Absent when the target is certain.
+   */
+  dispatch?: 'possible';
 }
 
 /** Module syntax is recorded even when its target cannot be resolved. */
@@ -90,6 +99,8 @@ export interface Usage {
   counts: {
     references: number;
     directCallSites: number;
+    /** Call sites that may reach this declaration through an interface, base class, union or reassigned binding. */
+    possibleCallSites?: number;
     constructorSites: number;
     distinctCallers: number;
     production: number;

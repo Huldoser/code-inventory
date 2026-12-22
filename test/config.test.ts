@@ -8,7 +8,7 @@ import { callers, entryPath, loadConfig, reachability, scan, usages } from '../s
 
 const cli = resolve(import.meta.dirname, '../dist/cli.js');
 const basic = resolve(import.meta.dirname, 'fixtures/basic');
-const edge = resolve(import.meta.dirname, 'fixtures/edge');
+const broken = resolve(import.meta.dirname, 'fixtures/broken');
 const entryExports = resolve(import.meta.dirname, 'fixtures/entry-exports');
 const projects = resolve(import.meta.dirname, 'fixtures/projects');
 const validateConfigSchema = new Ajv({ strictTypes: false }).compile(
@@ -160,8 +160,8 @@ describe('CLI project configuration', () => {
     );
   });
 
-  it('applies strict from auto-discovered code-inventory.json to set exit code 2 on partial scans', () => {
-    const dir = copyFixture(edge, 'config-cli-strict-');
+  it('applies strict from auto-discovered code-inventory.json to set exit code 2 on broken scans', () => {
+    const dir = copyFixture(broken, 'config-cli-strict-');
     writeFileSync(join(dir, 'code-inventory.json'), JSON.stringify({ strict: true }));
 
     const result = run([dir, '--format', 'json']);

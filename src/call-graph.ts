@@ -1,4 +1,4 @@
-import { selectSymbol } from './query.ts';
+import { certainFirst, selectSymbol } from './query.ts';
 import type { CodeSymbol, Inventory, Location, Reference, Scope } from './model.ts';
 
 export type CallEdgeKind = 'call' | 'construct' | 'jsx';
@@ -16,6 +16,8 @@ export interface CallGraphNode {
     peer: string;
     kind: CallEdgeKind;
     location: Location;
+    /** The call goes through an interface, base class, union or reassigned binding. */
+    dispatch?: 'possible';
   };
 }
 
@@ -53,7 +55,7 @@ export function callers(inventory: Inventory, selector: string, options?: CallGr
   const symbolsById = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
   const incoming = new Map<string, (Reference & { kind: CallEdgeKind })[]>();
 
-  for (const ref of inventory.references) {
+  for (const ref of certainFirst(inventory.references)) {
     if (!isCallEdge(ref)) continue;
     const list = incoming.get(ref.targetId);
     if (list) list.push(ref);
@@ -89,6 +91,7 @@ export function callers(inventory: Inventory, selector: string, options?: CallGr
           peer: current.id,
           kind: ref.kind,
           location: ref.location,
+          ...(ref.dispatch ? { dispatch: ref.dispatch } : {}),
         },
       });
       if (ref.callerId !== null) {
@@ -118,7 +121,7 @@ export function callees(inventory: Inventory, selector: string, options?: CallGr
   const symbolsById = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
   const outgoing = new Map<string, (Reference & { kind: CallEdgeKind })[]>();
 
-  for (const ref of inventory.references) {
+  for (const ref of certainFirst(inventory.references)) {
     if (!isCallEdge(ref) || ref.callerId === null) continue;
     const list = outgoing.get(ref.callerId);
     if (list) list.push(ref);
@@ -154,6 +157,7 @@ export function callees(inventory: Inventory, selector: string, options?: CallGr
           peer: current.id,
           kind: ref.kind,
           location: ref.location,
+          ...(ref.dispatch ? { dispatch: ref.dispatch } : {}),
         },
       });
       queue.push({ id: calleeId, depth: nextDepth });

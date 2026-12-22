@@ -77,14 +77,14 @@ describe('--skip-typecheck / skipTypecheck', () => {
     expect(syntaxFast.diagnostics.some((d) => d.code.startsWith('TS'))).toBe(true);
   });
 
-  it('supports CLI --skip-typecheck, --strict exit code 2, and rejects combining with --from', () => {
+  it('supports CLI --skip-typecheck with --strict, and rejects combining with --from', () => {
     const root = makeTempProject({
       'app.ts': 'export function run() { const n: number = "bad"; return n; }\nrun();\n',
     });
     const result = spawnSync(process.execPath, [cli, root, '--skip-typecheck', '--format', 'json', '--strict'], {
       encoding: 'utf8',
     });
-    expect(result.status).toBe(2);
+    expect(result.status).toBe(0);
     expect(result.stderr).toBe('');
     const report = JSON.parse(result.stdout);
     expect(report.completeness).toBe('partial');

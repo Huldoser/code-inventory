@@ -5,8 +5,10 @@ import picomatch from 'picomatch/posix.js';
 import { LanguageVariant, SyntaxKind } from 'typescript/ast';
 import { createScanner as createAstScanner } from 'typescript/ast/scanner';
 import type { BaselineSummary } from './baseline.ts';
+import { analysisLine } from './diagnostics.ts';
 import { compare, discover, portablePath } from './discovery.ts';
 import type { Inventory, Location, Scope } from './model.ts';
+import { parseJsonc } from './jsonc.ts';
 import { parsePnpmWorkspacePackages } from './pnpm-workspace.ts';
 import { fileRules, type ScanOptions } from './projects.ts';
 import { escapeMarkdown } from './report.ts';
@@ -96,29 +98,6 @@ const JS_CONFIG_PATTERN =
   /^(?:eslint|vitest|vite|vue|prettier|postcss|tailwind|next|astro|svelte|react-router|jest|playwright|babel|rollup|tsup|webpack|tsdown)\.config\.[cm]?[jt]s$/;
 
 const SCRIPT_WRAPPERS = new Set(['npx', 'pnpx', 'bunx', 'cross-env', 'env', 'exec']);
-
-/** Parse a JSONC file (comments and trailing commas) using the TypeScript lexer. */
-export function parseJsonc(text: string): unknown {
-  const scanner = createAstScanner(true, LanguageVariant.Standard, text);
-  const tokens: { kind: SyntaxKind; text: string }[] = [];
-  for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) {
-    tokens.push({ kind, text: scanner.getTokenText() });
-  }
-  if (!tokens.length) return undefined;
-  let json = '';
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]!;
-    const next = tokens[i + 1];
-    if (
-      token.kind === SyntaxKind.CommaToken &&
-      (next?.kind === SyntaxKind.CloseBraceToken || next?.kind === SyntaxKind.CloseBracketToken)
-    ) {
-      continue;
-    }
-    json += token.text;
-  }
-  return JSON.parse(json);
-}
 
 function isStaticStringToken(kind: SyntaxKind): boolean {
   return kind === SyntaxKind.StringLiteral || kind === SyntaxKind.NoSubstitutionTemplateLiteral;
@@ -995,7 +974,7 @@ export function depsText(report: DependencyAuditReport): string {
   if (report.baseline) {
     lines.push(`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`);
   }
-  lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
+  lines.push(analysisLine(report));
   lines.push(...report.limitations);
   return lines.join('\n') + '\n';
 }
@@ -1010,7 +989,7 @@ export function depsMarkdown(report: DependencyAuditReport): string {
     ...(report.baseline
       ? [`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`, '']
       : []),
-    `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
+    analysisLine(report),
     '',
   ];
   for (const pkg of report.packages) {

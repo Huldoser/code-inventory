@@ -13,9 +13,9 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, posix, resolve } from 'node:path';
 import picomatch from 'picomatch/posix.js';
-import { parseJsonc } from './deps.ts';
 import { compare, discover, hashFile, normalizePath, portablePath, scopeOf } from './discovery.ts';
 import { globMatcher } from './globs.ts';
+import { parseJsonc } from './jsonc.ts';
 import type { Scope } from './model.ts';
 import { parsePnpmWorkspacePackages } from './pnpm-workspace.ts';
 
@@ -220,7 +220,7 @@ export function loadProjects(root: string, requested: readonly string[] = [], sh
   }
 
   let ownedApi: API | undefined;
-  const getApi = (): API => sharedApi ?? (ownedApi ??= new API());
+  const getApi = (): API => sharedApi ?? (ownedApi ??= new API({ cwd: root }));
 
   function load(rawPath: string): void {
     const path = normalizePath(rawPath);

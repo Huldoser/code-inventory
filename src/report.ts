@@ -1,26 +1,28 @@
-import { compare } from './discovery.ts';
+import { analysisLine, blockingDiagnostics, diagnosticCounts, isBlockingDiagnostic } from './diagnostics.ts';
 import type { CallGraph } from './call-graph.ts';
 import type { Reachability } from './reachability.ts';
-import { findings, usages } from './query.ts';
-import type { CodeSymbol, Inventory, Usage } from './model.ts';
+import { findings, isAnonymous } from './query.ts';
+import type { CodeSymbol, Diagnostic, Inventory, Usage } from './model.ts';
 
 /** Render a concise scan summary, including limitations affecting its findings. */
 export function summary(inventory: Inventory): string {
   const analyzed = inventory.files.filter((file) => file.status === 'analyzed').length;
-  const calls = inventory.references.filter((reference) => reference.kind === 'call').length;
+  const calls = inventory.references.filter((reference) => reference.kind === 'call' && !reference.dispatch).length;
+  const possible = inventory.references.filter((reference) => reference.dispatch).length;
+  const anonymous = inventory.symbols.filter(isAnonymous).length;
+  const external = inventory.symbols.filter((symbol) => symbol.externalContract).length;
   const candidates = findings(inventory);
-  const causes = new Map<string, number>();
-  for (const { code } of inventory.diagnostics) causes.set(code, (causes.get(code) ?? 0) + 1);
   return (
     [
-      `Code inventory: ${analyzed} analyzed files, ${inventory.symbols.length} symbols`,
-      `${inventory.references.length} references, ${calls} direct call sites`,
-      `${candidates.filter((finding) => finding.kind === 'no-references-found').length} symbols with no references found`,
+      `Code inventory: ${analyzed} analyzed files, ${inventory.symbols.length} symbols` +
+        (anonymous ? ` (${anonymous} anonymous functions)` : ''),
+      `${inventory.references.length} references, ${calls} direct call sites` +
+        (possible ? `, ${possible} possible through interfaces or overrides` : ''),
+      `${candidates.filter((finding) => finding.kind === 'no-references-found').length} symbols with no references found` +
+        (external ? ` (${external} members required by external types not counted)` : ''),
       `${candidates.filter((finding) => finding.kind === 'exported-without-local-usage').length} exports without local usage`,
-      `Analysis: ${inventory.completeness}; ${inventory.diagnostics.length} diagnostics`,
-      ...Array.from(causes)
-        .sort(([a], [b]) => compare(a, b))
-        .map(([code, count]) => `  ${code}: ${count}`),
+      analysisLine(inventory),
+      ...Object.entries(diagnosticCounts(inventory.diagnostics)).map(([code, count]) => `  ${code}: ${count}`),
       'Static evidence only; no-reference findings are not proof of dead code.',
     ].join('\n') + '\n'
   );
@@ -31,10 +33,10 @@ export function usageText(usage: Usage): string {
   return (
     [
       `${usage.symbol.name} (${usage.symbol.id})`,
-      `${usage.counts.references} references; ${usage.counts.directCallSites} direct call sites; ${usage.counts.distinctCallers} distinct callers`,
+      `${usage.counts.references} references; ${usage.counts.directCallSites} direct call sites; ${usage.counts.possibleCallSites ? `${usage.counts.possibleCallSites} possible call sites; ` : ''}${usage.counts.distinctCallers} distinct callers`,
       ...usage.references.map(
         (reference) =>
-          `${reference.location.file}:${reference.location.line}:${reference.location.column} ${reference.kind} [${reference.scope}]`,
+          `${reference.location.file}:${reference.location.line}:${reference.location.column} ${reference.dispatch ? `${reference.dispatch} ` : ''}${reference.kind} [${reference.scope}]`,
       ),
     ].join('\n') + '\n'
   );
@@ -53,12 +55,20 @@ export function escapeMarkdown(value: string): string {
 
 /** Generate a standalone report from the same snapshot used by library queries. */
 export function markdown(inventory: Inventory): string {
+  const counts = new Map<string, { references: number; calls: number }>();
+  for (const { targetId, kind, dispatch } of inventory.references) {
+    const count = counts.get(targetId) ?? { references: 0, calls: 0 };
+    count.references++;
+    if (kind === 'call' && !dispatch) count.calls++;
+    counts.set(targetId, count);
+  }
+  const byId = new Map(inventory.symbols.map((symbol) => [symbol.id, symbol]));
   const rows = inventory.symbols.map((symbol) => {
-    const usage = usages(inventory, symbol.id);
-    return `| ${escapeMarkdown(symbol.name)} | ${symbol.kind} | ${escapeMarkdown(symbol.location.file)}:${symbol.location.line} | ${usage.counts.references} | ${usage.counts.directCallSites} | ${symbol.scope} |`;
+    const { references, calls } = counts.get(symbol.id) ?? { references: 0, calls: 0 };
+    return `| ${escapeMarkdown(symbol.name)} | ${symbol.kind} | ${escapeMarkdown(symbol.location.file)}:${symbol.location.line} | ${references} | ${calls} | ${symbol.scope} |`;
   });
   const candidates = findings(inventory).map((finding) => {
-    const symbol = inventory.symbols.find((item) => item.id === finding.symbolId)!;
+    const symbol = byId.get(finding.symbolId)!;
     return `- ${escapeMarkdown(symbol.name)} (${escapeMarkdown(symbol.location.file)}:${symbol.location.line}): ${finding.message}${finding.uncertainty ? ' Analysis has unresolved evidence.' : ''}`;
   });
   return [
@@ -82,12 +92,7 @@ export function markdown(inventory: Inventory): string {
     '',
     '## Diagnostics',
     '',
-    ...(inventory.diagnostics.length
-      ? inventory.diagnostics.map(
-          (diagnostic) =>
-            `- ${diagnostic.code}${diagnostic.location ? ` at ${escapeMarkdown(diagnostic.location.file)}:${diagnostic.location.line}` : ''}: ${escapeMarkdown(diagnostic.message)}`,
-        )
-      : ['No diagnostics.']),
+    ...(inventory.diagnostics.length ? inventory.diagnostics.map(diagnosticMarkdown) : ['No diagnostics.']),
     '',
     '## Analysis boundaries',
     '',
@@ -96,12 +101,29 @@ export function markdown(inventory: Inventory): string {
   ].join('\n');
 }
 
+function diagnosticMarkdown({ code, location, message }: Diagnostic): string {
+  const at = location ? ` at ${escapeMarkdown(location.file)}:${location.line}` : '';
+  return `- ${escapeMarkdown(code)}${at}: ${escapeMarkdown(message)}`;
+}
+
+/** List the diagnostics that break a scan and count the rest, which can number thousands in a healthy project. */
+export function diagnosticsMarkdown(diagnostics: Inventory['diagnostics']): string[] {
+  if (!diagnostics.length) return ['No diagnostics.'];
+  const other = diagnostics.filter((diagnostic) => !isBlockingDiagnostic(diagnostic.code));
+  return [
+    ...blockingDiagnostics(diagnostics).map(diagnosticMarkdown),
+    ...Object.entries(diagnosticCounts(other)).map(([code, count]) => `- ${escapeMarkdown(code)}: ${count}`),
+  ];
+}
+
 /** Display candidate declarations and expose each reached edge with its source location in Markdown. */
 export function reachabilityText(report: Reachability, detailed: boolean): string {
   const missing = report.declarations.filter((symbol) => symbol.status === 'no-known-path');
   const indirect = report.indirectlyReferenced ?? [];
   const indirectIds = new Set(indirect.map((symbol) => symbol.id));
-  const unreferenced = missing.filter((symbol) => !indirectIds.has(symbol.id));
+  const unreferenced = missing.filter((symbol) => !indirectIds.has(symbol.id) && !isAnonymous(symbol));
+  const anonymous = missing.filter((symbol) => !indirectIds.has(symbol.id) && isAnonymous(symbol)).length;
+  const anonymousLine = `${anonymous} anonymous ${anonymous === 1 ? 'function' : 'functions'} not listed.`;
   const countsLine =
     report.declarations.length -
     missing.length +
@@ -114,7 +136,7 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
     ...(report.entryOrigins ?? []).map((origin) => origin.file + ' from ' + origin.manifest + ' ' + origin.field),
     ...(report.entrySymbols?.length ? ['Assumed invocations: ' + report.entrySymbols.join(', ')] : []),
     countsLine,
-    'Analysis: ' + report.completeness + '; ' + report.diagnostics.length + ' diagnostics',
+    analysisLine(report),
   ];
   if (detailed) {
     lines.unshift('# Entry-point reachability', '');
@@ -153,6 +175,7 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
       const line = symbol.name + ' at ' + symbol.location.file + ':' + symbol.location.line;
       lines.push('- ' + escapeMarkdown(line));
     }
+    if (anonymous) lines.push('', anonymousLine);
     if (report.unreachedFiles?.length) {
       lines.push('', '## Unreached files', '');
       for (const file of report.unreachedFiles) {
@@ -174,6 +197,7 @@ export function reachabilityText(report: Reachability, detailed: boolean): strin
       const line = symbol.name + ' at ' + symbol.location.file + ':' + symbol.location.line;
       lines.push('- ' + line);
     }
+    if (anonymous) lines.push(anonymousLine);
     if (report.unreachedFiles?.length) {
       lines.push('', `Unreached files (${report.unreachedFiles.length}):`);
       for (const file of report.unreachedFiles) {
@@ -195,14 +219,14 @@ export function entryPathText(
     for (const node of path) {
       lines.push(
         node.via
-          ? `→ ${node.id} (${node.via.kind} at ${node.via.location.file}:${node.via.location.line}:${node.via.location.column})`
+          ? `→ ${node.id} (${node.via.dispatch ? `${node.via.dispatch} ` : ''}${node.via.kind} at ${node.via.location.file}:${node.via.location.line}:${node.via.location.column})`
           : `Entry ${node.id}`,
       );
     }
   } else {
     lines.push('No known path from the selected entries.');
   }
-  lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
+  lines.push(analysisLine(report));
   return lines.join('\n') + '\n';
 }
 
@@ -232,9 +256,9 @@ export function callGraphText(report: CallGraph, inventory?: Inventory): string 
     }
     const at = node.via.location;
     lines.push(
-      `${indent}[${node.depth}] ${label} [${node.scope}] ${node.via.kind} at ${at.file}:${at.line}:${at.column}`,
+      `${indent}[${node.depth}] ${label} [${node.scope}] ${node.via.dispatch ? `${node.via.dispatch} ` : ''}${node.via.kind} at ${at.file}:${at.line}:${at.column}`,
     );
   }
-  lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
+  lines.push(analysisLine(report));
   return lines.join('\n') + '\n';
 }

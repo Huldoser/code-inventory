@@ -1,13 +1,15 @@
 import { posix } from 'node:path';
 import { globMatcher } from './globs.ts';
 import type { EntryOrigin } from './package-entries.ts';
-import { selectSymbol } from './query.ts';
+import { certainFirst, selectSymbol } from './query.ts';
 import type { CodeSymbol, Inventory, Location, ModuleReference } from './model.ts';
 
 type Step = {
   from: string;
   kind: ModuleReference['kind'] | 'call' | 'construct' | 'jsx' | 'read';
   location: Location;
+  /** The call goes through an interface, base class, union or reassigned binding. */
+  dispatch?: 'possible';
 };
 
 export interface IndirectReference {
@@ -99,12 +101,13 @@ export function reachability(
     if (list) list.push({ to, via });
     else edges.set(via.from, [{ to, via }]);
   }
-  for (const ref of inventory.references) {
+  for (const ref of certainFirst(inventory.references)) {
     if (ref.kind === 'call' || ref.kind === 'construct' || ref.kind === 'jsx') {
       connect(ref.targetId, {
         from: ref.callerId ?? moduleId(ref.location.file),
         kind: ref.kind,
         location: ref.location,
+        ...(ref.dispatch ? { dispatch: ref.dispatch } : {}),
       });
     }
   }
@@ -199,6 +202,11 @@ export function reachability(
     ...(unreachedFiles.length ? { unreachedFiles } : {}),
     limitations: [
       'Paths follow resolved direct calls, construction and source module edges. Conditional code can contribute a path.',
+      ...(inventory.references.some((ref) => ref.dispatch)
+        ? [
+            'Calls through interfaces, base classes, unions and reassigned bindings reach every known implementation, and are marked possible.',
+          ]
+        : []),
       'Callbacks, external API consumers, framework dispatch, class initialization and computed imports can hide paths.',
       'No known path is relative to the selected entries and supported edges. Runtime execution is unknown.',
     ],

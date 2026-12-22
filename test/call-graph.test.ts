@@ -348,20 +348,20 @@ describe('CLI --callers, --callees, and --depth', () => {
     expect(badFrom.stderr).toContain('"call-graph" report');
   });
 
-  it('preserves --strict exit code 2 when querying a partial snapshot', () => {
+  it('preserves --strict exit code 2 when querying a snapshot of a broken scan', () => {
     const dir = makeTempDir('inventory-call-graph-strict-');
-    const edgeSaved = join(dir, 'edge.json');
-    const edgeInventory = scan(edgeFixture);
-    writeFileSync(edgeSaved, JSON.stringify(edgeInventory));
-    const exactSame = edgeInventory.symbols.find((symbol) => symbol.name === 'same')!;
+    const saved = join(dir, 'broken.json');
+    const inventory = scan(resolve(import.meta.dirname, 'fixtures/broken'));
+    writeFileSync(saved, JSON.stringify(inventory));
+    const target = inventory.symbols.find((symbol) => symbol.name === 'start')!;
 
-    const strictResult = run('--from', edgeSaved, '--callers', exactSame.id, '--strict', '--format', 'json');
+    const strictResult = run('--from', saved, '--callers', target.id, '--strict', '--format', 'json');
     expect(strictResult.status).toBe(2);
     expect(strictResult.stderr).toBe('');
     const parsedStrict = JSON.parse(strictResult.stdout);
     expect(validate(parsedStrict), JSON.stringify(validate.errors)).toBe(true);
     expect(parsedStrict.completeness).toBe('partial');
-    expect(parsedStrict.target.id).toBe(exactSame.id);
+    expect(parsedStrict.target.id).toBe(target.id);
   });
 
   it('rejects duplicate directions, standalone --depth, and markdown format', () => {

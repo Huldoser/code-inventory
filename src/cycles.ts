@@ -1,9 +1,10 @@
 import type { BaselineSummary } from './baseline.ts';
 import type { CallGraph } from './call-graph.ts';
+import { analysisLine } from './diagnostics.ts';
 import { compare } from './discovery.ts';
 import type { CodeSymbol, Inventory, Location, ModuleReference } from './model.ts';
 import type { Reachability } from './reachability.ts';
-import { escapeMarkdown } from './report.ts';
+import { diagnosticsMarkdown, escapeMarkdown } from './report.ts';
 
 export interface ModuleCycleEdge {
   from: string;
@@ -203,7 +204,7 @@ export function cyclesText(report: ModuleCyclesReport): string {
   if (report.baseline) {
     lines.push(`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`);
   }
-  lines.push(`Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`);
+  lines.push(analysisLine(report));
   return lines.join('\n') + '\n';
 }
 
@@ -218,7 +219,7 @@ export function cyclesMarkdown(report: ModuleCyclesReport): string {
     ...(report.baseline
       ? [`Baseline: ${report.baseline.snapshotId} (${report.baseline.suppressed} suppressed)`, '']
       : []),
-    `Analysis: ${report.completeness}; ${report.diagnostics.length} diagnostics`,
+    analysisLine(report),
     '',
     '## Cycles',
     '',
@@ -238,17 +239,7 @@ export function cyclesMarkdown(report: ModuleCyclesReport): string {
       lines.push('');
     }
   }
-  lines.push(
-    '## Diagnostics',
-    '',
-    ...(report.diagnostics.length
-      ? report.diagnostics.map(
-          (diagnostic) =>
-            `- ${escapeMarkdown(diagnostic.code)}${diagnostic.location ? ` at ${escapeMarkdown(diagnostic.location.file)}:${diagnostic.location.line}` : ''}: ${escapeMarkdown(diagnostic.message)}`,
-        )
-      : ['No diagnostics.']),
-    '',
-  );
+  lines.push('## Diagnostics', '', ...diagnosticsMarkdown(report.diagnostics), '');
   return lines.join('\n');
 }
 
