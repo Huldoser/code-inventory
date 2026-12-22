@@ -59,7 +59,8 @@ function questions(inventory: Inventory, count: number): Question[] {
       return [{ symbol, owner: container.name }];
     return [];
   });
-  return Array.from({ length: Math.min(count, all.length) }, (_, i) => all[Math.floor((i * all.length) / count)]!);
+  const length = Math.min(count, all.length);
+  return Array.from({ length }, (_, i) => all[Math.floor((i * all.length) / length)]!);
 }
 
 /** A tool's answer: the files it lists, or null when it can't answer. */
