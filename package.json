@@ -1,6 +1,6 @@
 {
   "name": "code-inventory",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "license": "MIT",
   "type": "module",
   "description": "What breaks if I change this? Find what uses a JavaScript or TypeScript symbol, and what a change affects, with the line behind every claim. CLI, library and MCP server.",

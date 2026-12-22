@@ -1,5 +1,43 @@
 # code-inventory
 
+## 0.11.0
+
+### Minor Changes
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - Make MCP responses fit in a model's context. Tools return diagnostic counts instead of every diagnostic, compact JSON and `file:line:column` locations, and shorten the largest lists and texts to stay within 30,000 characters while reporting the totals in `shortened`. A `mermaid` or `dot` graph that doesn't fit is an error. `symbol_usages`, `list_symbols` and `list_findings` accept `limit` and `offset`, `symbol_usages` accepts `scope`, and `reachability` returns counts with the declarations that have no known path. Add `list_diagnostics` and `scaffold_config`.
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - `--entry-exports` also starts from arrow-function members of exported classes, the functions of exported object constants, and the function or class in `module.exports = …`. That last export appears in `exports` as `export=`. It no longer starts from `#private` methods, which code outside the class can't call.
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - Leave anonymous functions, and members that outside code calls (`externalContract`), out of the absent-reference findings. Those are members that a type outside the analyzed source requires, and ones that JavaScript runs itself, such as `toString` and `[Symbol.iterator]`. Interfaces that add to a type from a package or the platform, such as `Window` in `declare global`, are left out too. The summary says how many of each there are. Change-impact, cycle and boundary Markdown reports list the diagnostics that fail `--strict` and count the rest.
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - Resolve references that 0.10 missed:
+
+  - functions stored in class properties and object literals, and `#private` members that are passed along instead of called;
+  - getters and setters, where each read or write counts as a `call`;
+  - `super()` and inherited constructors;
+  - `let` functions that are never reassigned, and aliases such as `{ save }`, `const { save } = service` and `export const verify = Jwt.verify`;
+  - functions assigned in CommonJS, as in `module.exports = function () {}`, and JavaScript code with a declaration file next to it;
+  - functions in an object typed as a `Record` with named keys;
+  - every declaration of a merged interface or namespace, and a class, function or constant that shares its name with a type.
+
+  Calls through an interface, a base class, a union, or a reassigned binding or property now also point at each known implementation, in other projects of the workspace too. These references have `dispatch: 'possible'` and count in `possibleCallSites`, not `directCallSites`. A member with more than 20,000 of them gets `dispatch-limit` diagnostics for the rest. Reference counts and reachable sets grow, and the `accessor-dispatch` diagnostic is gone.
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - Make `--strict` fail on real problems only. It exits with code 2 when source or configuration doesn't parse, or when modules, type packages or files can't be found, and no longer for ordinary dynamic calls, type errors or `--skip-typecheck`. `--cycles` and `--deps` findings now fail `--strict` without `--baseline` too. `completeness` keeps its meaning. A `tsconfig.json`, or a file it extends, that doesn't parse and a missing file in its `files` list are now reported; before, the scan said it was complete. Existing stylesheet, image and data imports, and modules matched by a `declare module` pattern, are no longer reported as `unresolved-module`.
+
+### Patch Changes
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - Resolve imports through `baseUrl`, which TypeScript 7 no longer supports. Stylesheets and images imported through a path alias such as `@/assets/logo.svg` are no longer reported as `unresolved-module`, or by `--deps` as an unlisted package, and a type-only import needs only its `@types` package.
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - Speed up findings and Markdown reports on large projects. They looked through every reference once per symbol, and now read them once.
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - `code-inventory init` leaves out `packageEntries` or `workspaceEntries` when the manifests name files that a scan can't match to source, such as build output, and says why. The generated config made every later run fail.
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - Stop the compiler process when an MCP scan fails, instead of keeping it until the server exits. The server also accepts JSON-RPC batches, which protocol version 2025-03-26 requires, and the CLI no longer prints a stack trace when a reader such as `head` closes the pipe.
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - Give the same snapshot whatever directory the process runs in. Scans started outside the project could miss type packages in its `node_modules` and report false type errors.
+
+- [#72](https://github.com/Huldoser/code-inventory/pull/72) [`0acc77e`](https://github.com/Huldoser/code-inventory/commit/0acc77e3e0a13f840945eeb4a01913d4fdec31d2) - Keep long-lived scanners, such as the MCP server, working after one update adds a project and removes another. This crashed the compiler process, and every later scan failed. Files with expressions nested thousands of levels deep, common in generated code, no longer fail with "Maximum call stack size exceeded".
+
 ## 0.10.0
 
 ### Minor Changes
