@@ -9,14 +9,17 @@ import { createScanner, type Scanner } from './compiler.ts';
 import { loadConfig, type ProjectConfig } from './config.ts';
 import { moduleCycles, moduleGraphDot, moduleGraphMermaid } from './cycles.ts';
 import { dependencyAudit } from './deps.ts';
+import { blockingDiagnostics, diagnosticCounts, isBlockingDiagnostic } from './diagnostics.ts';
 import { diffInventories } from './diff.ts';
 import { compare } from './discovery.ts';
 import type { Finding, Inventory, Scope, SymbolKind } from './model.ts';
 import { FRAMEWORK_PRESETS, frameworkEntries } from './framework-entries.ts';
+import { scaffoldConfig } from './init.ts';
+import { diagnosticSummary, toolText } from './mcp-output.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
 import { packageEntries, workspaceEntries } from './package-entries.ts';
 import type { ScanOptions } from './projects.ts';
-import { findings, selectSymbol, usages } from './query.ts';
+import { findings, isAnonymous, selectSymbol, usages } from './query.ts';
 import { entryPath, reachability } from './reachability.ts';
 
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
@@ -87,6 +90,19 @@ const COMMON_SCAN_PROPERTIES: Record<string, JsonSchema> = {
     type: 'boolean',
     description: 'Force a fresh scan instead of reusing the in-memory cached snapshot.',
   },
+};
+
+const LIMIT_PROPERTY: JsonSchema = {
+  type: 'integer',
+  minimum: 1,
+  maximum: MAX_LIMIT,
+  description: `Maximum number of items to return (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}).`,
+};
+
+const OFFSET_PROPERTY: JsonSchema = {
+  type: 'integer',
+  minimum: 0,
+  description: 'Number of items to skip, for reading the next page (default 0).',
 };
 
 const ENTRY_PROPERTIES: Record<string, JsonSchema> = {
@@ -180,19 +196,16 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: 'boolean',
           description: 'Return only declarations exported from a module.',
         },
-        limit: {
-          type: 'integer',
-          minimum: 1,
-          maximum: MAX_LIMIT,
-          description: `Maximum number of symbols to return (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}).`,
-        },
+        limit: LIMIT_PROPERTY,
+        offset: OFFSET_PROPERTY,
       },
     },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'symbol_usages',
-    description: 'Find all resolved references, call counts, and caller counts for one symbol by unique name or ID.',
+    description:
+      'Find where one symbol is used, by unique name or ID: reference sites with their callers, and call counts. References with dispatch "possible" go through an interface, base class or union.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -200,6 +213,13 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: 'string',
           description: 'Exact unique symbol name or snapshot ID.',
         },
+        scope: {
+          type: 'string',
+          enum: ['production', 'test', 'tooling'],
+          description: 'Return only references from this scope. Counts always cover every scope.',
+        },
+        limit: LIMIT_PROPERTY,
+        offset: OFFSET_PROPERTY,
         ...COMMON_SCAN_PROPERTIES,
       },
       required: ['symbol'],
@@ -209,7 +229,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'list_findings',
     description:
-      'List declarations with no local references found or exports without local usage, enriched with symbol metadata.',
+      'List declarations with no local references found or exports without local usage. Anonymous functions and members required by external types are left out.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -219,12 +239,8 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           enum: ['no-references-found', 'exported-without-local-usage'],
           description: 'Filter findings by kind.',
         },
-        limit: {
-          type: 'integer',
-          minimum: 1,
-          maximum: MAX_LIMIT,
-          description: `Maximum number of findings to return (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}).`,
-        },
+        limit: LIMIT_PROPERTY,
+        offset: OFFSET_PROPERTY,
       },
     },
     annotations: { readOnlyHint: true },
@@ -274,7 +290,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'reachability',
     description:
-      'Trace reachable modules and declarations from entry files or symbols (falling back to code-inventory.json entry defaults).',
+      'Count the declarations reachable from entry files or symbols and list the ones with no known path (falling back to code-inventory.json entry defaults). Use entry_path to see how one symbol is reached.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -446,6 +462,47 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     },
     annotations: { readOnlyHint: true },
   },
+  {
+    name: 'list_diagnostics',
+    description:
+      'List what the scan could not resolve, such as missing modules, type errors, and calls with no known target. Other tools return only the counts.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: {
+          type: 'string',
+          description: 'Exact diagnostic code, such as unresolved-module or TS2307.',
+        },
+        file: {
+          type: 'string',
+          description: 'Exact or substring match on root-relative file path.',
+        },
+        blockingOnly: {
+          type: 'boolean',
+          description: 'Return only diagnostics that mean the scan is broken, which fail --strict.',
+        },
+        limit: LIMIT_PROPERTY,
+        offset: OFFSET_PROPERTY,
+        ...COMMON_SCAN_PROPERTIES,
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'scaffold_config',
+    description:
+      'Inspect manifests and project files without executing code to generate a recommended code-inventory.json configuration and human-readable detection reasons.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        directory: {
+          type: 'string',
+          description: 'Directory to inspect (defaults to the server root directory).',
+        },
+      },
+    },
+    annotations: { readOnlyHint: true },
+  },
 ];
 
 const TOOL_NAMES = new Set(TOOL_DEFINITIONS.map((tool) => tool.name));
@@ -546,6 +603,20 @@ function optionalLimit(args: Record<string, unknown>): number {
     throw new Error('Invalid argument "limit": expected a positive integer.');
   }
   return Math.min(value, MAX_LIMIT);
+}
+
+function optionalScope(args: Record<string, unknown>): Scope | undefined {
+  const scope = optionalString(args, 'scope');
+  if (scope !== undefined && !SCOPES.has(scope as Scope)) throw new Error(`Invalid argument "scope": ${scope}`);
+  return scope as Scope | undefined;
+}
+
+/** Take the requested page, or throw for an invalid limit or offset. */
+function page<T>(args: Record<string, unknown>, items: T[]): { total: number; returned: number; items: T[] } {
+  const limit = optionalLimit(args);
+  const offset = optionalNonNegativeInt(args, 'offset') ?? 0;
+  const selected = items.slice(offset, offset + limit);
+  return { total: items.length, returned: selected.length, items: selected };
 }
 
 function mergeScanOptions(config: ProjectConfig | null, overrides?: ScanOptions): ScanOptions {
@@ -697,6 +768,11 @@ function attachDirectoryWatchers(directory: string, onChange: (filename: string 
   return watchers;
 }
 
+/** Replace a report's diagnostics with their counts. */
+function summarized<T extends Pick<Inventory, 'diagnostics'>>(report: T) {
+  return { ...report, diagnostics: diagnosticSummary(report.diagnostics) };
+}
+
 /** Create an in-process read-only MCP JSON-RPC 2.0 server with incremental snapshot caching and optional file watching. */
 export function createMcpServer(options: McpServerOptions = {}): McpServer {
   const defaultRoot = resolve(options.directory ?? '.');
@@ -832,20 +908,12 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         const { inventory } = getSnapshot(directoryArg, refresh);
         const analyzedFiles = inventory.files.filter((file) => file.status === 'analyzed').length;
         const excludedFiles = inventory.files.length - analyzedFiles;
-        const directCallSites = inventory.references.filter((ref) => ref.kind === 'call').length;
+        const directCallSites = inventory.references.filter((ref) => ref.kind === 'call' && !ref.dispatch).length;
         const allFindings = findings(inventory);
         const noReferencesFound = allFindings.filter((item) => item.kind === 'no-references-found').length;
         const exportedWithoutLocalUsage = allFindings.filter(
           (item) => item.kind === 'exported-without-local-usage',
         ).length;
-        const diagCounts = new Map<string, number>();
-        for (const diagnostic of inventory.diagnostics) {
-          diagCounts.set(diagnostic.code, (diagCounts.get(diagnostic.code) ?? 0) + 1);
-        }
-        const diagnosticsByCode: Record<string, number> = {};
-        for (const [code, count] of Array.from(diagCounts).sort(([a], [b]) => compare(a, b))) {
-          diagnosticsByCode[code] = count;
-        }
         return {
           snapshotId: inventory.snapshotId,
           completeness: inventory.completeness,
@@ -859,7 +927,8 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
             exportedWithoutLocalUsage,
           },
           diagnosticsCount: inventory.diagnostics.length,
-          diagnosticsByCode,
+          blockingDiagnosticsCount: blockingDiagnostics(inventory.diagnostics).length,
+          diagnosticsByCode: diagnosticCounts(inventory.diagnostics),
           limitations: inventory.limitations,
         };
       }
@@ -869,15 +938,11 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         const query = optionalString(args, 'query');
         const kind = optionalString(args, 'kind');
         const file = optionalString(args, 'file');
-        const scope = optionalString(args, 'scope');
+        const scope = optionalScope(args);
         const exportedOnly = optionalBoolean(args, 'exportedOnly') ?? false;
-        const limit = optionalLimit(args);
 
         if (kind !== undefined && !SYMBOL_KINDS.has(kind as SymbolKind)) {
           throw new Error(`Invalid argument "kind": ${kind}`);
-        }
-        if (scope !== undefined && !SCOPES.has(scope as Scope)) {
-          throw new Error(`Invalid argument "scope": ${scope}`);
         }
 
         const { inventory } = getSnapshot(directoryArg, refresh);
@@ -890,32 +955,41 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
           if (exportedOnly && symbol.exportedAs.length === 0) return false;
           return true;
         });
-        const symbols = matched.slice(0, limit);
-        return {
-          snapshotId: inventory.snapshotId,
-          total: matched.length,
-          returned: symbols.length,
-          symbols,
-        };
+        const { total, returned, items } = page(args, matched);
+        return { snapshotId: inventory.snapshotId, total, returned, symbols: items };
       }
 
       case 'symbol_usages': {
         const symbol = requiredString(args, 'symbol');
         const refresh = optionalBoolean(args, 'refresh') ?? false;
         const { inventory } = getSnapshot(directoryArg, refresh);
+        const scope = optionalScope(args);
         const usage = usages(inventory, symbol);
+        const { total, returned, items } = page(
+          args,
+          usage.references.filter((reference) => scope === undefined || reference.scope === scope),
+        );
         return {
           snapshotId: inventory.snapshotId,
           completeness: inventory.completeness,
-          diagnostics: inventory.diagnostics,
-          usage,
+          diagnostics: diagnosticSummary(inventory.diagnostics),
+          symbol: usage.symbol,
+          counts: usage.counts,
+          total,
+          returned,
+          references: items.map(({ kind, location, callerId, scope: from, dispatch }) => ({
+            location,
+            kind,
+            callerId,
+            scope: from,
+            ...(dispatch ? { dispatch } : {}),
+          })),
         };
       }
 
       case 'list_findings': {
         const refresh = optionalBoolean(args, 'refresh') ?? false;
         const kind = optionalString(args, 'kind');
-        const limit = optionalLimit(args);
         if (kind !== undefined && !FINDING_KINDS.has(kind as Finding['kind'])) {
           throw new Error(`Invalid argument "kind": ${kind}`);
         }
@@ -929,8 +1003,6 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
             return {
               symbolId: item.symbolId,
               kind: item.kind,
-              message: item.message,
-              uncertainty: item.uncertainty,
               symbol: symbol
                 ? {
                     name: symbol.name,
@@ -942,13 +1014,13 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
                 : null,
             };
           });
-        const returned = matched.slice(0, limit);
+        const { total, returned, items } = page(args, matched);
         return {
           snapshotId: inventory.snapshotId,
           completeness: inventory.completeness,
-          total: matched.length,
-          returned: returned.length,
-          findings: returned,
+          total,
+          returned,
+          findings: items,
         };
       }
 
@@ -957,7 +1029,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         const maxDepth = optionalNonNegativeInt(args, 'maxDepth');
         const refresh = optionalBoolean(args, 'refresh') ?? false;
         const { inventory } = getSnapshot(directoryArg, refresh);
-        return callers(inventory, symbol, maxDepth !== undefined ? { maxDepth } : {});
+        return summarized(callers(inventory, symbol, maxDepth !== undefined ? { maxDepth } : {}));
       }
 
       case 'callees': {
@@ -965,13 +1037,37 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         const maxDepth = optionalNonNegativeInt(args, 'maxDepth');
         const refresh = optionalBoolean(args, 'refresh') ?? false;
         const { inventory } = getSnapshot(directoryArg, refresh);
-        return callees(inventory, symbol, maxDepth !== undefined ? { maxDepth } : {});
+        return summarized(callees(inventory, symbol, maxDepth !== undefined ? { maxDepth } : {}));
       }
 
       case 'reachability': {
         const refresh = optionalBoolean(args, 'refresh') ?? false;
         const { directory, config, inventory } = getSnapshot(directoryArg, refresh);
-        return runReachabilityQuery(directory, inventory, config, args);
+        const paths = runReachabilityQuery(directory, inventory, config, args);
+        const missing = paths.declarations.filter((item) => item.status === 'no-known-path');
+        const readFrom = new Map(paths.indirectlyReferenced?.map((item) => [item.id, item.references]));
+        return {
+          snapshotId: paths.snapshotId,
+          completeness: paths.completeness,
+          diagnostics: diagnosticSummary(paths.diagnostics),
+          entries: paths.entries,
+          ...(paths.entrySymbols?.length ? { entrySymbols: paths.entrySymbols } : {}),
+          ...(paths.entryOrigins?.length ? { entryOrigins: paths.entryOrigins } : {}),
+          counts: {
+            reachable: paths.declarations.length - missing.length,
+            noKnownPath: missing.length,
+            readFromReachedCode: readFrom.size,
+          },
+          noKnownPath: missing
+            .filter((item) => !isAnonymous(item))
+            .map(({ id, name, location }) => ({
+              id,
+              name,
+              location,
+              ...(readFrom.has(id) ? { readFrom: readFrom.get(id) } : {}),
+            })),
+          ...(paths.unreachedFiles?.length ? { unreachedFiles: paths.unreachedFiles } : {}),
+        };
       }
 
       case 'entry_path': {
@@ -986,7 +1082,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
           kind: 'entry-path' as const,
           snapshotId: paths.snapshotId,
           completeness: paths.completeness,
-          diagnostics: paths.diagnostics,
+          diagnostics: diagnosticSummary(paths.diagnostics),
           entries: paths.entries,
           ...(paths.entrySymbols?.length ? { entrySymbols: paths.entrySymbols } : {}),
           ...(paths.entryOrigins?.length ? { entryOrigins: paths.entryOrigins } : {}),
@@ -999,7 +1095,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         const base = requiredString(args, 'base');
         const refresh = optionalBoolean(args, 'refresh') ?? true;
         const { directory, inventory } = getSnapshot(directoryArg, refresh);
-        return changeImpact(directory, base, inventory);
+        return summarized(changeImpact(directory, base, inventory));
       }
 
       case 'module_cycles': {
@@ -1008,9 +1104,11 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         const refresh = optionalBoolean(args, 'refresh') ?? false;
         const { directory, inventory } = getSnapshot(directoryArg, refresh);
         const report = moduleCycles(inventory, { includeTypeOnly });
-        return baselinePathArg !== undefined
-          ? filterCyclesBaseline(report, loadBaselineReport(resolve(directory, baselinePathArg), 'module-cycles'))
-          : report;
+        return summarized(
+          baselinePathArg !== undefined
+            ? filterCyclesBaseline(report, loadBaselineReport(resolve(directory, baselinePathArg), 'module-cycles'))
+            : report,
+        );
       }
 
       case 'check_boundaries': {
@@ -1063,9 +1161,14 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
           throw new Error('No boundary rules provided or configured in code-inventory.json.');
         }
         const report = checkBoundaries(inventory, effective);
-        return baselinePathArg !== undefined
-          ? filterBoundariesBaseline(report, loadBaselineReport(resolve(directory, baselinePathArg), 'boundary-report'))
-          : report;
+        return summarized(
+          baselinePathArg !== undefined
+            ? filterBoundariesBaseline(
+                report,
+                loadBaselineReport(resolve(directory, baselinePathArg), 'boundary-report'),
+              )
+            : report,
+        );
       }
 
       case 'dependency_audit': {
@@ -1074,9 +1177,11 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         const { directory, config, inventory } = getSnapshot(directoryArg, refresh);
         const effectiveScan = mergeScanOptions(config, options.scanOptions);
         const report = dependencyAudit(directory, inventory, { scopes: effectiveScan.scopes });
-        return baselinePathArg !== undefined
-          ? filterDepsBaseline(report, loadBaselineReport(resolve(directory, baselinePathArg), 'dependency-audit'))
-          : report;
+        return summarized(
+          baselinePathArg !== undefined
+            ? filterDepsBaseline(report, loadBaselineReport(resolve(directory, baselinePathArg), 'dependency-audit'))
+            : report,
+        );
       }
 
       case 'module_graph': {
@@ -1153,6 +1258,31 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
             : getSnapshot(directoryArg, optionalBoolean(args, 'refresh') ?? false).inventory;
         return diffInventories(before, after);
       }
+
+      case 'list_diagnostics': {
+        const refresh = optionalBoolean(args, 'refresh') ?? false;
+        const code = optionalString(args, 'code');
+        const file = optionalString(args, 'file');
+        const blockingOnly = optionalBoolean(args, 'blockingOnly') ?? false;
+        const { inventory } = getSnapshot(directoryArg, refresh);
+        const matched = inventory.diagnostics.filter(
+          (item) =>
+            (code === undefined || item.code === code) &&
+            (file === undefined || !!item.location?.file.includes(file)) &&
+            (!blockingOnly || isBlockingDiagnostic(item.code)),
+        );
+        const { total, returned, items } = page(args, matched);
+        return {
+          snapshotId: inventory.snapshotId,
+          completeness: inventory.completeness,
+          total,
+          returned,
+          diagnostics: items,
+        };
+      }
+
+      case 'scaffold_config':
+        return scaffoldConfig(directoryArg !== undefined ? resolve(defaultRoot, directoryArg) : defaultRoot);
 
       default:
         throw new Error(`Unknown tool: ${name}`);
@@ -1231,7 +1361,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
         try {
           const result = executeTool(params.name, toolArgs);
           return serializeResult(id, {
-            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+            content: [{ type: 'text', text: toolText(result) }],
           });
         } catch (error) {
           return serializeResult(id, {
