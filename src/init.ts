@@ -11,6 +11,14 @@ import { parsePnpmWorkspacePackages } from './pnpm-workspace.ts';
 
 export const CONFIG_SCHEMA_URL = 'https://huldoser.github.io/code-inventory/config-schema.json';
 
+export interface ScaffoldConfigOptions {
+  /**
+   * Verify that detected `packageEntries` or `workspaceEntries` match analyzed source files by running a fast
+   * `--skip-typecheck` scan, omitting them with an explanation if they would fail on scan.
+   */
+  validateEntries?: boolean;
+}
+
 export interface ScaffoldConfigResult {
   config: ProjectConfig;
   reasons: string[];
@@ -128,18 +136,23 @@ function matchWorkspaceMember(patterns: readonly string[]): (member: string) => 
   return (member) => include(member) && !exclude(member) && !exclude(member + '/');
 }
 
-function collectWorkspaceDependencies(root: string, patterns: readonly string[]): Set<string> {
+function collectWorkspaceMembers(root: string, patterns: readonly string[]): { members: string[]; deps: Set<string> } {
   const deps = new Set<string>();
+  const members: string[] = [];
   const selected = matchWorkspaceMember(patterns);
   const manifests = discover(root, (name) => name === 'package.json').map((file) => portablePath(root, file));
   for (const manifestRel of manifests) {
     if (manifestRel === 'package.json') continue;
     const member = posix.dirname(manifestRel);
     if (!selected(member)) continue;
+    if (!/(^|\/)(?:test|tests|__tests__|__mocks__|fixtures)(\/|$)/.test(member)) {
+      members.push(member);
+    }
     const manifest = readJsonObject(resolve(root, manifestRel));
     if (manifest) collectManifestDependencies(manifest, deps);
   }
-  return deps;
+  members.sort(compare);
+  return { members, deps };
 }
 
 function hasNonEmptyExports(manifest: Record<string, unknown>): boolean {
@@ -178,8 +191,10 @@ function hasScopedDependency(deps: ReadonlySet<string>, scopePrefix: string): bo
 /**
  * Inspect manifests and project files in `rootDirectory` without executing code and generate a deterministic,
  * schema-valid `code-inventory.json` configuration along with human-readable reasons for each detected setting.
+ * Pass `{ validateEntries: true }` to verify detected `packageEntries`/`workspaceEntries` against a fast scan and
+ * drop them if they would fail to match analyzed source files.
  */
-export function scaffoldConfig(rootDirectory: string): ScaffoldConfigResult {
+export function scaffoldConfig(rootDirectory: string, options?: ScaffoldConfigOptions): ScaffoldConfigResult {
   const root = resolve(rootDirectory);
   if (!existsSync(root)) {
     throw new Error(`Directory does not exist: ${rootDirectory}`);
@@ -201,10 +216,13 @@ export function scaffoldConfig(rootDirectory: string): ScaffoldConfigResult {
 
   const workspaces = extractWorkspacePatterns(root, rootManifest);
   const allDeps = new Set<string>(rootDeps);
+  let workspaceMembers: string[] = [];
   if (workspaces) {
     config.workspaceEntries = true;
     reasons.push(`Detected workspace packages in ${workspaces.source}; enabled workspaceEntries.`);
-    for (const dep of collectWorkspaceDependencies(root, workspaces.patterns)) {
+    const collected = collectWorkspaceMembers(root, workspaces.patterns);
+    workspaceMembers = collected.members;
+    for (const dep of collected.deps) {
       allDeps.add(dep);
     }
   } else if (rootManifest) {
@@ -283,7 +301,13 @@ export function scaffoldConfig(rootDirectory: string): ScaffoldConfigResult {
 
   // Astro
   if (hasDependency(allDeps, 'astro')) {
-    const astroConfig = findMatchingFile(root, '', /^astro\.config\.[cm]?[jt]s$/);
+    let astroConfig = findMatchingFile(root, '', /^astro\.config\.[cm]?[jt]s$/);
+    if (!astroConfig) {
+      for (const member of workspaceMembers) {
+        astroConfig = findMatchingFile(root, member, /^astro\.config\.[cm]?[jt]s$/);
+        if (astroConfig) break;
+      }
+    }
     if (astroConfig) {
       presetReasons.set('astro', `Detected Astro (astro + ${astroConfig}); added preset "astro".`);
     }
@@ -296,16 +320,40 @@ export function scaffoldConfig(rootDirectory: string): ScaffoldConfigResult {
     const vueApp = isFile(root, 'src/App.vue') ? 'src/App.vue' : null;
     const vueConfig = findMatchingFile(root, '', /^vue\.config\.[cm]?[jt]s$/);
     let vueEvidence = vueApp ?? vueConfig;
-    if (!vueEvidence && hasVueRootDep) {
+    if (!vueEvidence) {
       const vueFiles = discover(root, (name) => name.endsWith('.vue'))
         .map((file) => portablePath(root, file))
         .filter((file) => !/(^|\/)(?:test|tests|__tests__|__mocks__|fixtures)(\/|$)/.test(file));
-      const hasVueEntryCompanion =
-        Boolean(findMatchingFile(root, 'src', /^main\.[jt]sx?$/)) ||
-        isFile(root, 'index.html') ||
-        Boolean(findMatchingFile(root, '', /^vite\.config\.[cm]?[jt]s$/));
-      if (vueFiles.length > 0 && hasVueEntryCompanion) {
-        vueEvidence = vueFiles[0]!;
+      if (hasVueRootDep && vueFiles.length > 0) {
+        const hasVueEntryCompanion =
+          Boolean(findMatchingFile(root, 'src', /^main\.[jt]sx?$/)) ||
+          isFile(root, 'index.html') ||
+          Boolean(findMatchingFile(root, '', /^vite\.config\.[cm]?[jt]s$/));
+        if (hasVueEntryCompanion) {
+          vueEvidence = vueFiles[0]!;
+        }
+      }
+      if (!vueEvidence && workspaceMembers.length > 0) {
+        for (const member of workspaceMembers) {
+          const memberApp = isFile(root, `${member}/src/App.vue`) ? `${member}/src/App.vue` : null;
+          const memberVueConfig = findMatchingFile(root, member, /^vue\.config\.[cm]?[jt]s$/);
+          if (memberApp || memberVueConfig) {
+            vueEvidence = memberApp ?? memberVueConfig;
+            break;
+          }
+          const prefix = `${member}/`;
+          const memberVueFile = vueFiles.find((file) => file.startsWith(prefix));
+          if (memberVueFile) {
+            const hasMemberEntryCompanion =
+              Boolean(findMatchingFile(root, `${member}/src`, /^main\.[jt]sx?$/)) ||
+              isFile(root, `${member}/index.html`) ||
+              Boolean(findMatchingFile(root, member, /^vite\.config\.[cm]?[jt]s$/));
+            if (hasMemberEntryCompanion) {
+              vueEvidence = memberVueFile;
+              break;
+            }
+          }
+        }
       }
     }
     if (vueEvidence) {
@@ -353,7 +401,8 @@ export function scaffoldConfig(rootDirectory: string): ScaffoldConfigResult {
     }
   }
 
-  return { config, reasons };
+  const result: ScaffoldConfigResult = { config, reasons };
+  return options?.validateEntries ? withoutUnmatchedEntries(root, result) : result;
 }
 
 /**

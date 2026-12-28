@@ -418,13 +418,15 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           <code>src/pages/</code> → <code>next-pages</code>; <code>react-router</code> or <code>@react-router/*</code> +
           <code>react-router.config.*</code> or <code>(app|src)/root.*</code> → <code>react-router</code>;
           <code>@sveltejs/kit</code> + <code>svelte.config.*</code> or <code>src/routes/</code> →
-          <code>sveltekit</code>; <code>astro</code> + <code>astro.config.*</code> → <code>astro</code>;
-          <code>vue</code> + <code>src/App.vue</code>, <code>vue.config.*</code>, or <code>.vue</code> files alongside a
-          root Vite/main entry → <code>vue</code>; <code>vite</code> + <code>index.html</code> or
-          <code>vite.config.*</code> → <code>vite</code> when no meta-framework or Vue already owns the app; and
-          <code>vitest</code> + <code>vitest.config.*</code> or <code>vitest.workspace.*</code> →
-          <code>vitest</code> only when no workspace, package, or app framework entries were detected). Library callers
-          can call <code>scaffoldConfig(rootDirectory)</code> directly.
+          <code>sveltekit</code>; <code>astro</code> + root or workspace <code>astro.config.*</code> →
+          <code>astro</code>; <code>vue</code> + root or workspace <code>src/App.vue</code>, <code>vue.config.*</code>,
+          or <code>.vue</code> files alongside a Vite/main entry → <code>vue</code>; <code>vite</code> +
+          <code>index.html</code> or <code>vite.config.*</code> → <code>vite</code> when no meta-framework or Vue
+          already owns the app; and <code>vitest</code> + <code>vitest.config.*</code> or
+          <code>vitest.workspace.*</code> → <code>vitest</code> only when no workspace, package, or app framework
+          entries were detected). Library callers can call
+          <code>scaffoldConfig(rootDirectory, { validateEntries: true })</code> directly to match the CLI and MCP
+          behavior.
         </p>
         <pre><code>{
   "$schema": "./node_modules/code-inventory/docs/config-schema.json",
@@ -846,10 +848,12 @@ node dist/cli.js mcp [directory] [options]</code></pre>
           state across edits — call <code>close()</code> or bind with <code>using</code> when finished.
           loadConfig(directory, explicitPath?) reads and strictly validates a static JSON ProjectConfig from
           explicitPath (resolved relative to process.cwd()) or auto-discovers code-inventory.json in directory
-          (returning null when absent). scaffoldConfig(rootDirectory) statically inspects manifests and project files
-          without executing code and returns <code>{ config, reasons }</code> with a deterministic, schema-valid
-          <code>ProjectConfig</code>. createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server with
-          handleMessage(rawLine), close(), <code>Symbol.dispose</code>, incremental snapshot caching, and optional
+          (returning null when absent). scaffoldConfig(rootDirectory, options?) statically inspects manifests and
+          project files without executing code and returns <code>{ config, reasons }</code> with a deterministic,
+          schema-valid <code>ProjectConfig</code>; pass <code>{ validateEntries: true }</code> to verify detected
+          <code>packageEntries</code> or <code>workspaceEntries</code> against a fast scan and omit them when they
+          cannot match analyzed source files. createMcpServer(options?) builds an in-process JSON-RPC 2.0 MCP server
+          with handleMessage(rawLine), close(), <code>Symbol.dispose</code>, incremental snapshot caching, and optional
           <code>watch</code> mode. Pure query functions operate solely on an inventory or reachability report, while
           <code>packageEntries</code>, <code>workspaceEntries</code>, <code>frameworkEntries</code>,
           <code>dependencyAudit</code>, <code>changeImpact</code>, and <code>loadBaselineReport</code> also read
