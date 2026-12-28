@@ -663,13 +663,18 @@ function runScan(
       types: project.options.types ?? [],
       traceResolution: false,
     };
+    const projectHasJsDecl =
+      jsWithAdjacentDeclaration.size > 0 &&
+      baseFiles.some((file) => jsWithAdjacentDeclaration.has(file) || jsByDeclaration.has(file));
     const resolvedJsFlag = {
-      value: Boolean(state && jsWithAdjacentDeclaration.size > 0 && state.resolvedJavaScriptProjects.has(projectKey)),
+      value: Boolean(state && projectHasJsDecl && state.resolvedJavaScriptProjects.has(projectKey)),
     };
     let resolver: ModuleResolver | undefined;
-    if (jsWithAdjacentDeclaration.size > 0 || sfcByRealPath.size > 0) {
+    if (projectHasJsDecl || sfcByRealPath.size > 0) {
       const baseResolver = api.createModuleResolver(options);
       newResolvers.push(baseResolver);
+      let cachedSnapshot: unknown;
+      const baseResolutionCache = new Map<string, ReturnType<ModuleResolver['resolveModuleName']>['resolvedModule']>();
       resolver = api.createModuleResolver(options, {
         resolveModuleName(moduleName, containingDirectory, resolutionMode, cbOptions) {
           if (sfcByRealPath.size > 0 && isSfcFile(moduleName)) {
@@ -683,7 +688,7 @@ function runScan(
             );
             if (sfcMatch) return sfcMatch;
           }
-          if (jsWithAdjacentDeclaration.size > 0 && /^\.{1,2}\//.test(moduleName)) {
+          if (projectHasJsDecl && /^\.{1,2}\//.test(moduleName)) {
             const ext = extname(moduleName).toLowerCase();
             if (javascriptDeclarations.has(ext)) {
               const candidate = normalizePath(resolve(containingDirectory, moduleName));
@@ -693,8 +698,23 @@ function runScan(
               }
             }
           }
-          const fallback = baseResolver.resolveModuleName(moduleName, containingDirectory, resolutionMode, cbOptions);
-          const resolved = fallback.resolvedModule;
+          if (cbOptions.snapshot !== cachedSnapshot) {
+            cachedSnapshot = cbOptions.snapshot;
+            baseResolutionCache.clear();
+          }
+          const cacheKey = `${resolutionMode ?? ''}\0${containingDirectory}\0${moduleName}`;
+          let resolved: ReturnType<ModuleResolver['resolveModuleName']>['resolvedModule'];
+          if (baseResolutionCache.has(cacheKey)) {
+            resolved = baseResolutionCache.get(cacheKey);
+          } else {
+            resolved = baseResolver.resolveModuleName(
+              moduleName,
+              containingDirectory,
+              resolutionMode,
+              cbOptions,
+            ).resolvedModule;
+            baseResolutionCache.set(cacheKey, resolved);
+          }
           if (!resolved) return undefined;
           return {
             resolvedFileName: resolved.resolvedFileName,
@@ -3116,12 +3136,36 @@ function analyze(
     collectReceivers();
     const augmentationUses = new Set<string>();
     const visibleFiles = new Set(sources.map((source) => toPortableRealPath(source.fileName)));
-    // Wave C: Batch getResolvedSignature ONLY for calls/news whose target did not resolve to a CodeSymbol.
+
+    function isGuaranteedExternalCall(expr: Expression): boolean {
+      const symbol = canonical(symbolOfExpression(expr));
+      if (!symbol || !symbol.declarations.length) return false;
+      const callableOnly =
+        Boolean(symbol.flags & (SymbolFlags.Function | SymbolFlags.Method)) &&
+        !(
+          symbol.flags &
+          (SymbolFlags.Variable | SymbolFlags.Property | SymbolFlags.Accessor | SymbolFlags.TypeParameter)
+        );
+      if (!callableOnly) return false;
+      return !symbol.declarations.some(
+        (handle) => sourcePathKeys.has(handle.path) || isOwnDeclarationFile(handle.path),
+      );
+    }
+
+    function isGuaranteedUnknownCall(expr: Expression): boolean {
+      return isIdentifier(expr) && !canonical(symbolOfExpression(expr));
+    }
+
+    // Wave C: Batch getResolvedSignature ONLY for calls/news whose target did not resolve to a CodeSymbol
+    // and isn't already known to be purely external or an unresolved identifier.
     const unresolvedCallNodes: Node[] = [];
     for (const node of callOrNewNodes) {
       const expr = unwrap(node.expression);
       if (isCommonJsRequire(expr)) continue;
-      if (!callTargets(expr).length || isReassigned(expr)) unresolvedCallNodes.push(node);
+      if ((!callTargets(expr).length && !isImplicitSuper(expr)) || isReassigned(expr)) {
+        if (isGuaranteedExternalCall(expr) || isGuaranteedUnknownCall(expr)) continue;
+        unresolvedCallNodes.push(node);
+      }
     }
     if (unresolvedCallNodes.length) {
       const sigs = runBatch(
@@ -3335,14 +3379,19 @@ function analyze(
                 : expression;
           }
           if ((!targets.length && !isImplicitSuper(expression)) || isReassigned(expression)) {
-            const signature = resolvedSignatureCache.get(node) ?? checker.getResolvedSignature(node);
-            const declHandle = checker.isUnknownSignature(signature) ? undefined : signature.declaration;
-            if (!declHandle || sourcePathKeys.has(declHandle.path)) {
-              diagnostics.push({
-                code: 'unresolved-call',
-                message: 'Call target cannot be tied to a concrete project declaration.',
-                location: location(node.expression),
-              });
+            if (!isGuaranteedExternalCall(expression)) {
+              const signature = isGuaranteedUnknownCall(expression)
+                ? undefined
+                : (resolvedSignatureCache.get(node) ?? checker.getResolvedSignature(node));
+              const declHandle =
+                !signature || checker.isUnknownSignature(signature) ? undefined : signature.declaration;
+              if (!declHandle || sourcePathKeys.has(declHandle.path)) {
+                diagnostics.push({
+                  code: 'unresolved-call',
+                  message: 'Call target cannot be tied to a concrete project declaration.',
+                  location: location(node.expression),
+                });
+              }
             }
           }
         }
