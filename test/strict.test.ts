@@ -2,8 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
-import { blockingDiagnostics } from '../src/diagnostics.ts';
-import { scan } from '../src/index.ts';
+import { blockingDiagnostics, diagnosticCounts, isBlockingDiagnostic, scan } from '../src/index.ts';
 
 const config = '{"compilerOptions":{"module":"ESNext","moduleResolution":"Bundler","jsx":"preserve"}}';
 
@@ -62,4 +61,26 @@ it('reports a listed file that does not exist', () => {
 it('accepts comments, trailing commas, a byte order mark and an empty config', () => {
   expect(scanFiles({ 'tsconfig.json': '\uFEFF{ // note\n "include": ["."], }' }).blocking).toEqual([]);
   expect(scanFiles({ 'tsconfig.json': '' }).blocking).toEqual([]);
+});
+
+it('exports isBlockingDiagnostic, blockingDiagnostics, and diagnosticCounts from the package root', () => {
+  expect(isBlockingDiagnostic('unresolved-module')).toBe(true);
+  expect(isBlockingDiagnostic('TS1005')).toBe(true);
+  expect(isBlockingDiagnostic('TS6053')).toBe(true);
+  expect(isBlockingDiagnostic('unresolved-call')).toBe(false);
+  expect(isBlockingDiagnostic('typecheck-skipped')).toBe(false);
+  expect(isBlockingDiagnostic('TS2322')).toBe(false);
+
+  const sample = [
+    { code: 'unresolved-call', message: 'call', location: null },
+    { code: 'unresolved-module', message: 'mod', location: null },
+    { code: 'unresolved-call', message: 'call 2', location: null },
+    { code: 'TS2322', message: 'type error', location: null },
+  ];
+  expect(blockingDiagnostics(sample)).toEqual([{ code: 'unresolved-module', message: 'mod', location: null }]);
+  expect(diagnosticCounts(sample)).toEqual({
+    TS2322: 1,
+    'unresolved-call': 2,
+    'unresolved-module': 1,
+  });
 });
