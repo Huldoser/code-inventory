@@ -1,5 +1,6 @@
 export { createScanner, scan } from './compiler.ts';
 export type { Scanner } from './compiler.ts';
+export { blockingDiagnostics, diagnosticCounts, isBlockingDiagnostic } from './diagnostics.ts';
 export { usages, findings } from './query.ts';
 export { markdown, summary, usageText, callGraphText } from './report.ts';
 export type {
