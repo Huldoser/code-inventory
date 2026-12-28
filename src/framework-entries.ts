@@ -165,8 +165,8 @@ function extractScriptOpenTagAttributes(html: string): string[] {
   return attrsList;
 }
 
-function extractHtmlScriptEntries(directory: string, analyzedSet: Set<string>): string[] {
-  const htmlPath = resolve(directory, 'index.html');
+function extractHtmlScriptEntries(directory: string, analyzedSet: Set<string>, prefix = ''): string[] {
+  const htmlPath = prefix ? resolve(directory, prefix, 'index.html') : resolve(directory, 'index.html');
   if (!existsSync(htmlPath)) return [];
   let html: string;
   try {
@@ -184,14 +184,15 @@ function extractHtmlScriptEntries(directory: string, analyzedSet: Set<string>): 
     const withoutQuery = rawSrc.split(/[?#]/, 1)[0] ?? '';
     const normalized = posix.normalize(withoutQuery.replace(/^\/+/, '').replace(/^\.\//, ''));
     if (!normalized || normalized.startsWith('..')) continue;
-    if (analyzedSet.has(normalized)) {
-      found.push(normalized);
+    const prefixed = prefix ? `${prefix}${normalized}` : normalized;
+    if (analyzedSet.has(prefixed)) {
+      found.push(prefixed);
       continue;
     }
     // Map compiled .js/.mjs references back to .ts/.tsx/.jsx source if present.
-    const jsMatch = /\.(m?js)$/.exec(normalized);
+    const jsMatch = /\.(m?js)$/.exec(prefixed);
     if (jsMatch) {
-      const stem = normalized.slice(0, -jsMatch[0].length);
+      const stem = prefixed.slice(0, -jsMatch[0].length);
       for (const ext of ['.ts', '.tsx', '.jsx', '.mts']) {
         if (analyzedSet.has(stem + ext)) {
           found.push(stem + ext);
@@ -295,6 +296,71 @@ function selectAstroEntries(
   return { files: [...files].sort(compare), symbols: [...symbols].sort(compare) };
 }
 
+function collectVueEntriesAtPrefix(
+  directory: string,
+  analyzedFiles: readonly string[],
+  analyzedSet: Set<string>,
+  prefix: string,
+): string[] {
+  const files = new Set<string>();
+  for (const file of analyzedFiles) {
+    if (prefix && !file.startsWith(prefix)) continue;
+    if (prefix && isTestPath(file)) continue;
+    const rel = prefix ? file.slice(prefix.length) : file;
+    if (/^(?:vue|vite)\.config\.[cm]?[jt]s$/.test(rel) || rel === 'src/App.vue' || /^src\/main\.[jt]sx?$/.test(rel)) {
+      files.add(file);
+    }
+  }
+  for (const entry of extractHtmlScriptEntries(directory, analyzedSet, prefix)) {
+    if (!prefix || !isTestPath(entry)) files.add(entry);
+  }
+  return [...files].sort(compare);
+}
+
+function selectVueEntries(
+  directory: string,
+  analyzedFiles: readonly string[],
+  analyzedSet: Set<string>,
+): { files: string[]; symbols: string[] } {
+  const rootFiles = collectVueEntriesAtPrefix(directory, analyzedFiles, analyzedSet, '');
+  if (rootFiles.length) return { files: rootFiles, symbols: [] };
+
+  // Fallback for monorepo Vue apps (e.g. packages/app/src/App.vue or packages/app/vite.config.ts alongside .vue files).
+  const vueFiles = analyzedFiles.filter((file) => file.endsWith('.vue') && !isTestPath(file));
+  const candidatePrefixes = new Set<string>();
+  for (const file of analyzedFiles) {
+    if (isTestPath(file)) continue;
+    if (file.endsWith('/src/App.vue')) {
+      candidatePrefixes.add(file.slice(0, -'src/App.vue'.length));
+      continue;
+    }
+    const lastSlash = file.lastIndexOf('/');
+    if (lastSlash <= 0) continue;
+    const base = file.slice(lastSlash + 1);
+    const dirPrefix = file.slice(0, lastSlash + 1);
+    if (/^vue\.config\.[cm]?[jt]s$/.test(base)) {
+      candidatePrefixes.add(dirPrefix);
+    } else if (/^vite\.config\.[cm]?[jt]s$/.test(base) && vueFiles.some((vue) => vue.startsWith(dirPrefix))) {
+      candidatePrefixes.add(dirPrefix);
+    } else if (
+      /^main\.[jt]sx?$/.test(base) &&
+      dirPrefix.endsWith('/src/') &&
+      vueFiles.some((vue) => vue.startsWith(dirPrefix.slice(0, -'src/'.length)))
+    ) {
+      candidatePrefixes.add(dirPrefix.slice(0, -'src/'.length));
+    }
+  }
+
+  const files = new Set<string>();
+  for (const prefix of [...candidatePrefixes].sort(compare)) {
+    for (const entry of collectVueEntriesAtPrefix(directory, analyzedFiles, analyzedSet, prefix)) {
+      files.add(entry);
+    }
+  }
+  if (!files.size) throw new Error('No analyzed Vue entry files found.');
+  return { files: [...files].sort(compare), symbols: [] };
+}
+
 function selectSinglePreset(
   directory: string,
   inventory: Inventory,
@@ -313,20 +379,8 @@ function selectSinglePreset(
       return selectByConventions(inventory, analyzedFiles, SVELTEKIT_CONVENTIONS, 'SvelteKit');
     case 'astro':
       return selectAstroEntries(inventory, analyzedFiles);
-    case 'vue': {
-      const files = new Set<string>();
-      for (const file of analyzedFiles) {
-        if (/^(?:vue|vite)\.config\.[cm]?[jt]s$/.test(file)) files.add(file);
-        if (file === 'src/App.vue') files.add(file);
-      }
-      const htmlEntries = extractHtmlScriptEntries(directory, analyzedSet);
-      for (const entry of htmlEntries) files.add(entry);
-      for (const file of analyzedFiles) {
-        if (/^src\/main\.[jt]sx?$/.test(file)) files.add(file);
-      }
-      if (!files.size) throw new Error('No analyzed Vue entry files found.');
-      return { files: [...files].sort(compare), symbols: [] };
-    }
+    case 'vue':
+      return selectVueEntries(directory, analyzedFiles, analyzedSet);
     case 'vitest': {
       const files = analyzedFiles.filter(
         (file) => /^vitest\.(?:config|workspace)\.[cm]?[jt]s$/.test(file) || isTestPath(file),

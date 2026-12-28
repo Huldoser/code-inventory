@@ -14,7 +14,7 @@ import { diffInventories } from './diff.ts';
 import { compare } from './discovery.ts';
 import type { Finding, Inventory, Scope, SymbolKind } from './model.ts';
 import { FRAMEWORK_PRESETS, frameworkEntries } from './framework-entries.ts';
-import { scaffoldConfig, withoutUnmatchedEntries } from './init.ts';
+import { scaffoldConfig } from './init.ts';
 import { diagnosticSummary, errorText, MAX_RESPONSE_CHARS, toolText } from './mcp-output.ts';
 import { nextAppEntries, nextRouteEntries } from './next-routes.ts';
 import { packageEntries, workspaceEntries } from './package-entries.ts';
@@ -1304,7 +1304,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
 
       case 'scaffold_config': {
         const target = directoryArg !== undefined ? resolve(defaultRoot, directoryArg) : defaultRoot;
-        return withoutUnmatchedEntries(target, scaffoldConfig(target));
+        return scaffoldConfig(target, { validateEntries: true });
       }
 
       default:

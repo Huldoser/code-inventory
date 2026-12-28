@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { loadConfig, scaffoldConfig, type ProjectConfig } from '../src/index.ts';
+import { frameworkEntries, loadConfig, scaffoldConfig, scan, type ProjectConfig } from '../src/index.ts';
 
 const cli = resolve(import.meta.dirname, '../dist/cli.js');
 const repoRoot = resolve(import.meta.dirname, '..');
@@ -336,6 +336,90 @@ describe('scaffoldConfig', () => {
       packageEntries: true,
       entryExports: true,
     });
+  });
+
+  it('validates detected entries when validateEntries is true while preserving working presets', () => {
+    const dir = makeTempProject({
+      'package.json': JSON.stringify({
+        name: 'next-mono',
+        private: true,
+        workspaces: ['packages/*'],
+        dependencies: { next: '15.0.0', react: '19.0.0' },
+      }),
+      'packages/ui/package.json': JSON.stringify({ name: '@mono/ui', private: true }),
+      'app/page.tsx': 'export default function Page() { return null; }\n',
+    });
+
+    const unchecked = scaffoldConfig(dir);
+    expect(unchecked.config).toEqual({
+      $schema: EXPECTED_SCHEMA_URL,
+      workspaceEntries: true,
+      presets: ['next-app'],
+    });
+
+    const validated = scaffoldConfig(dir, { validateEntries: true });
+    assertValidGeneratedConfig(validated.config);
+    expect(validated.config).toEqual({
+      $schema: EXPECTED_SCHEMA_URL,
+      presets: ['next-app'],
+    });
+    expect(validated.reasons.some((reason) => reason.includes('Left out workspaceEntries'))).toBe(true);
+  });
+
+  it('detects monorepo Astro and Vue workspace presets and resolves their entries', () => {
+    const astroMono = makeTempProject({
+      'package.json': JSON.stringify({ name: 'astro-mono', private: true }),
+      'pnpm-workspace.yaml': 'packages:\n  - "docs"\n  - "packages/*"\n',
+      'packages/core/package.json': JSON.stringify({ name: '@mono/core', exports: './src/index.ts' }),
+      'packages/core/src/index.ts': 'export function helper() { return 1; }\n',
+      'docs/package.json': JSON.stringify({ name: 'docs', dependencies: { astro: '5.0.0' } }),
+      'docs/astro.config.mjs': 'export default {};\n',
+      'docs/src/pages/index.astro':
+        '---\nimport { helper } from "../../../packages/core/src/index.js";\nhelper();\n---\n',
+    });
+    const astroScaffold = scaffoldConfig(astroMono, { validateEntries: true });
+    assertValidGeneratedConfig(astroScaffold.config);
+    expect(astroScaffold.config).toEqual({
+      $schema: EXPECTED_SCHEMA_URL,
+      workspaceEntries: true,
+      presets: ['astro'],
+    });
+    expect(astroScaffold.reasons.some((r) => r.includes('docs/astro.config.mjs'))).toBe(true);
+    const astroInv = scan(astroMono, { skipTypecheck: true });
+    expect(frameworkEntries(astroMono, astroInv, ['astro']).files).toEqual([
+      'docs/astro.config.mjs',
+      'docs/src/pages/index.astro',
+    ]);
+
+    const vueMono = makeTempProject({
+      'package.json': JSON.stringify({ name: 'vue-mono', private: true, workspaces: ['packages/*'] }),
+      'packages/lib/package.json': JSON.stringify({ name: '@mono/lib', exports: './src/index.ts' }),
+      'packages/lib/src/index.ts': 'export function greet() { return "hi"; }\n',
+      'packages/playground/package.json': JSON.stringify({
+        name: 'playground',
+        dependencies: { vue: '3.5.0' },
+        devDependencies: { vite: '6.0.0' },
+      }),
+      'packages/playground/vite.config.ts': 'export default {};\n',
+      'packages/playground/index.html': '<script type="module" src="/src/main.ts"></script>\n',
+      'packages/playground/src/App.vue':
+        '<script setup lang="ts">\nimport { greet } from "../../lib/src/index.js";\nexport const msg = greet();\n</script>\n',
+      'packages/playground/src/main.ts': "import App from './App.vue';\nexport const root = App;\n",
+    });
+    const vueScaffold = scaffoldConfig(vueMono, { validateEntries: true });
+    assertValidGeneratedConfig(vueScaffold.config);
+    expect(vueScaffold.config).toEqual({
+      $schema: EXPECTED_SCHEMA_URL,
+      workspaceEntries: true,
+      presets: ['vue'],
+    });
+    expect(vueScaffold.reasons.some((r) => r.includes('packages/playground/src/App.vue'))).toBe(true);
+    const vueInv = scan(vueMono, { skipTypecheck: true });
+    expect(frameworkEntries(vueMono, vueInv, ['vue']).files).toEqual([
+      'packages/playground/src/App.vue',
+      'packages/playground/src/main.ts',
+      'packages/playground/vite.config.ts',
+    ]);
   });
 });
 
