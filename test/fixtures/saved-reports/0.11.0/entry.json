@@ -1,0 +1,161 @@
+{
+  "snapshotId": "caf8aecddd2a73e76d0e422f2a8bfca4d8f8ec2b466c756e5d401fd44544a097",
+  "entries": [
+    "src/App.vue"
+  ],
+  "entrySymbols": [
+    "src/App.vue:84:function"
+  ],
+  "completeness": "complete",
+  "diagnostics": [],
+  "reached": [
+    {
+      "id": "module:src/App.vue",
+      "via": null
+    },
+    {
+      "id": "src/App.vue:84:function",
+      "via": null
+    },
+    {
+      "id": "module:src/greeter.ts",
+      "via": {
+        "from": "module:src/App.vue",
+        "kind": "import",
+        "location": {
+          "file": "src/App.vue",
+          "start": 67,
+          "end": 81,
+          "line": 2,
+          "column": 43
+        }
+      }
+    },
+    {
+      "id": "src/greeter.ts:232:function",
+      "via": {
+        "from": "src/App.vue:84:function",
+        "kind": "call",
+        "location": {
+          "file": "src/App.vue",
+          "start": 148,
+          "end": 158,
+          "line": 5,
+          "column": 10
+        }
+      }
+    },
+    {
+      "id": "src/greeter.ts:61:class",
+      "via": {
+        "from": "src/App.vue:84:function",
+        "kind": "construct",
+        "location": {
+          "file": "src/App.vue",
+          "start": 163,
+          "end": 176,
+          "line": 5,
+          "column": 25
+        }
+      }
+    },
+    {
+      "id": "src/greeter.ts:111:method",
+      "via": {
+        "from": "src/greeter.ts:232:function",
+        "kind": "call",
+        "location": {
+          "file": "src/greeter.ts",
+          "start": 304,
+          "end": 311,
+          "line": 15,
+          "column": 10
+        },
+        "dispatch": "possible"
+      }
+    }
+  ],
+  "declarations": [
+    {
+      "id": "src/App.vue:84:function",
+      "name": "renderGreeting",
+      "location": {
+        "file": "src/App.vue",
+        "start": 84,
+        "end": 188,
+        "line": 4,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "src/greeter.ts:111:method",
+      "name": "greet",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 111,
+        "end": 173,
+        "line": 6,
+        "column": 3
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "src/greeter.ts:176:method",
+      "name": "toString",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 176,
+        "end": 228,
+        "line": 9,
+        "column": 3
+      },
+      "status": "no-known-path"
+    },
+    {
+      "id": "src/greeter.ts:232:function",
+      "name": "runGreeter",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 232,
+        "end": 320,
+        "line": 14,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "src/greeter.ts:61:class",
+      "name": "PoliteGreeter",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 61,
+        "end": 230,
+        "line": 5,
+        "column": 1
+      },
+      "status": "reachable"
+    },
+    {
+      "id": "src/legacy.cjs:0:function",
+      "name": "formatBadge",
+      "location": {
+        "file": "src/legacy.cjs",
+        "start": 0,
+        "end": 54,
+        "line": 1,
+        "column": 1
+      },
+      "status": "no-known-path"
+    }
+  ],
+  "unreachedFiles": [
+    "src/legacy.cjs"
+  ],
+  "limitations": [
+    "Paths follow resolved direct calls, construction and source module edges. Conditional code can contribute a path.",
+    "Calls through interfaces, base classes, unions and reassigned bindings reach every known implementation, and are marked possible.",
+    "Callbacks, external API consumers, framework dispatch, class initialization and computed imports can hide paths.",
+    "No known path is relative to the selected entries and supported edges. Runtime execution is unknown."
+  ]
+}

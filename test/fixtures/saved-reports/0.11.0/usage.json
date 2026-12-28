@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "snapshotId": "caf8aecddd2a73e76d0e422f2a8bfca4d8f8ec2b466c756e5d401fd44544a097",
+  "completeness": "complete",
+  "diagnostics": [],
+  "usage": {
+    "symbol": {
+      "id": "src/greeter.ts:111:method",
+      "name": "greet",
+      "kind": "method",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 111,
+        "end": 173,
+        "line": 6,
+        "column": 3
+      },
+      "containerId": "src/greeter.ts:61:class",
+      "scope": "production",
+      "exportedAs": []
+    },
+    "references": [
+      {
+        "targetId": "src/greeter.ts:111:method",
+        "kind": "call",
+        "location": {
+          "file": "src/greeter.ts",
+          "start": 304,
+          "end": 311,
+          "line": 15,
+          "column": 10
+        },
+        "callerId": "src/greeter.ts:232:function",
+        "scope": "production",
+        "dispatch": "possible"
+      }
+    ],
+    "counts": {
+      "references": 1,
+      "directCallSites": 0,
+      "possibleCallSites": 1,
+      "constructorSites": 0,
+      "distinctCallers": 1,
+      "production": 1,
+      "test": 0,
+      "tooling": 0
+    }
+  }
+}

@@ -9,6 +9,7 @@ import {
   filterBoundariesBaseline,
   filterCyclesBaseline,
   filterDepsBaseline,
+  findings,
   loadBaselineReport,
   moduleCycles,
   reachability,
@@ -129,4 +130,31 @@ it('reads, validates, and replays the full suite of reports and baselines saved 
   expect(filteredDeps.packages[0]?.devInProduction).toEqual([]);
   expect(filteredDeps.packages[0]?.noStaticImports).toEqual([]);
   expect(filteredDeps.packages[0]?.referencedOutsideImports).toEqual(loadedDeps.packages[0]?.referencedOutsideImports);
+});
+
+it('reads, validates, and replays the reports saved by 0.11.0', () => {
+  const directory = './fixtures/saved-reports/0.11.0';
+  const inventory: Inventory = readJson(`${directory}/inventory.json`);
+  const usage = readJson(`${directory}/usage.json`);
+  const entry = readJson(`${directory}/entry.json`);
+  const callGraph = readJson(`${directory}/call-graph.json`);
+  for (const report of [inventory, usage, entry, callGraph]) {
+    expect(validate(report), JSON.stringify(validate.errors)).toBe(true);
+  }
+
+  expect(inventory.analyzer.version).toBe('0.11.0');
+  expect(inventory.analyzer.compilerVersion).toBe('7.1.2');
+  expect(inventory.files.map((file) => file.path)).toEqual(['src/App.vue', 'src/greeter.ts', 'src/legacy.cjs']);
+  expect(usages(inventory, 'src/greeter.ts:111:method')).toEqual(usage.usage);
+  expect(usage.usage.counts.directCallSites).toBe(0);
+  expect(usage.usage.counts.possibleCallSites).toBe(1);
+  expect(callers(inventory, 'src/greeter.ts:111:method')).toEqual(callGraph);
+  expect(reachability(inventory, ['src/App.vue'], { entryExports: true })).toEqual(entry);
+  expect(entry.unreachedFiles).toEqual(['src/legacy.cjs']);
+
+  const badge = usages(inventory, 'formatBadge');
+  expect(badge.symbol.exportedAs).toEqual(['src/legacy.cjs#export=']);
+
+  const reportFindings = findings(inventory);
+  expect(reportFindings.some((item) => item.symbolId === 'src/greeter.ts:176:method')).toBe(false);
 });

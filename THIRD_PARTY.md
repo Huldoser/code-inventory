@@ -9,6 +9,7 @@
 | vitest and its workspace packages                        | MIT              | https://github.com/vitest-dev/vitest                                                                                              |
 | prettier                                                 | MIT              | https://github.com/prettier/prettier                                                                                              |
 | eslint, typescript-eslint, @typescript/typescript6 (dev) | MIT / Apache-2.0 | https://github.com/eslint/eslint; https://github.com/typescript-eslint/typescript-eslint; https://github.com/microsoft/TypeScript |
+| ajv (dev schema validation in tests)                     | MIT              | https://github.com/ajv-validator/ajv                                                                                              |
 | @changesets/cli and @changesets/changelog-github         | MIT              | https://github.com/changesets/changesets                                                                                          |
 
 The lockfile records exact versions, integrity hashes and licenses for transitive dependencies. Installation uses

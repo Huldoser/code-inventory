@@ -1,0 +1,326 @@
+{
+  "schemaVersion": 1,
+  "analyzer": {
+    "name": "code-inventory",
+    "version": "0.11.0",
+    "compilerVersion": "7.1.2"
+  },
+  "snapshotId": "caf8aecddd2a73e76d0e422f2a8bfca4d8f8ec2b466c756e5d401fd44544a097",
+  "config": {
+    "path": "tsconfig.json",
+    "hash": "2ce2cf78e7ec4f97affdd0f3958f5d36ff08e7b756bc38d256df62d0e4bac789",
+    "entries": [
+      "tsconfig.json"
+    ],
+    "projects": [
+      "tsconfig.json"
+    ],
+    "inputs": [
+      {
+        "path": "tsconfig.json",
+        "hash": "2ce2cf78e7ec4f97affdd0f3958f5d36ff08e7b756bc38d256df62d0e4bac789"
+      }
+    ]
+  },
+  "completeness": "complete",
+  "files": [
+    {
+      "path": "src/App.vue",
+      "hash": "6e33053c0ff5cd9290ddd9b2b62afc367f559708b6368f36570cd217deb7de5e",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "src/greeter.ts",
+      "hash": "6afe2a3543f00606103791954e6c9f644cb45492528e424722ff00e65e32d854",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    },
+    {
+      "path": "src/legacy.cjs",
+      "hash": "86d4c236da28439e80c6a4c314b7577370ebd0b48d02bf62e79834e920265f85",
+      "status": "analyzed",
+      "reason": null,
+      "project": "tsconfig.json"
+    }
+  ],
+  "symbols": [
+    {
+      "id": "src/App.vue:84:function",
+      "name": "renderGreeting",
+      "kind": "function",
+      "location": {
+        "file": "src/App.vue",
+        "start": 84,
+        "end": 188,
+        "line": 4,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/App.vue#renderGreeting"
+      ]
+    },
+    {
+      "id": "src/greeter.ts:0:interface",
+      "name": "Greeter",
+      "kind": "interface",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 0,
+        "end": 59,
+        "line": 1,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/greeter.ts#Greeter"
+      ]
+    },
+    {
+      "id": "src/greeter.ts:111:method",
+      "name": "greet",
+      "kind": "method",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 111,
+        "end": 173,
+        "line": 6,
+        "column": 3
+      },
+      "containerId": "src/greeter.ts:61:class",
+      "scope": "production",
+      "exportedAs": []
+    },
+    {
+      "id": "src/greeter.ts:176:method",
+      "name": "toString",
+      "kind": "method",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 176,
+        "end": 228,
+        "line": 9,
+        "column": 3
+      },
+      "containerId": "src/greeter.ts:61:class",
+      "scope": "production",
+      "exportedAs": [],
+      "externalContract": true
+    },
+    {
+      "id": "src/greeter.ts:232:function",
+      "name": "runGreeter",
+      "kind": "function",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 232,
+        "end": 320,
+        "line": 14,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/greeter.ts#runGreeter"
+      ]
+    },
+    {
+      "id": "src/greeter.ts:61:class",
+      "name": "PoliteGreeter",
+      "kind": "class",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 61,
+        "end": 230,
+        "line": 5,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/greeter.ts#PoliteGreeter"
+      ]
+    },
+    {
+      "id": "src/legacy.cjs:0:function",
+      "name": "formatBadge",
+      "kind": "function",
+      "location": {
+        "file": "src/legacy.cjs",
+        "start": 0,
+        "end": 54,
+        "line": 1,
+        "column": 1
+      },
+      "containerId": null,
+      "scope": "production",
+      "exportedAs": [
+        "src/legacy.cjs#export="
+      ]
+    }
+  ],
+  "references": [
+    {
+      "targetId": "src/greeter.ts:61:class",
+      "kind": "import",
+      "location": {
+        "file": "src/App.vue",
+        "start": 34,
+        "end": 47,
+        "line": 2,
+        "column": 10
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/greeter.ts:232:function",
+      "kind": "import",
+      "location": {
+        "file": "src/App.vue",
+        "start": 49,
+        "end": 59,
+        "line": 2,
+        "column": 25
+      },
+      "callerId": null,
+      "scope": "production"
+    },
+    {
+      "targetId": "src/greeter.ts:232:function",
+      "kind": "call",
+      "location": {
+        "file": "src/App.vue",
+        "start": 148,
+        "end": 158,
+        "line": 5,
+        "column": 10
+      },
+      "callerId": "src/App.vue:84:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/greeter.ts:61:class",
+      "kind": "construct",
+      "location": {
+        "file": "src/App.vue",
+        "start": 163,
+        "end": 176,
+        "line": 5,
+        "column": 25
+      },
+      "callerId": "src/App.vue:84:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/greeter.ts:0:interface",
+      "kind": "type",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 99,
+        "end": 106,
+        "line": 5,
+        "column": 39
+      },
+      "callerId": "src/greeter.ts:61:class",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/greeter.ts:0:interface",
+      "kind": "type",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 262,
+        "end": 269,
+        "line": 14,
+        "column": 31
+      },
+      "callerId": "src/greeter.ts:232:function",
+      "scope": "production"
+    },
+    {
+      "targetId": "src/greeter.ts:111:method",
+      "kind": "call",
+      "location": {
+        "file": "src/greeter.ts",
+        "start": 304,
+        "end": 311,
+        "line": 15,
+        "column": 10
+      },
+      "callerId": "src/greeter.ts:232:function",
+      "scope": "production",
+      "dispatch": "possible"
+    },
+    {
+      "targetId": "src/legacy.cjs:0:function",
+      "kind": "read",
+      "location": {
+        "file": "src/legacy.cjs",
+        "start": 72,
+        "end": 83,
+        "line": 4,
+        "column": 18
+      },
+      "callerId": null,
+      "scope": "production"
+    }
+  ],
+  "modules": [
+    {
+      "callerId": null,
+      "specifier": "./greeter.js",
+      "kind": "import",
+      "location": {
+        "file": "src/App.vue",
+        "start": 67,
+        "end": 81,
+        "line": 2,
+        "column": 43
+      },
+      "typeOnly": false,
+      "resolvedFile": "src/greeter.ts"
+    }
+  ],
+  "exports": [
+    {
+      "file": "src/App.vue",
+      "name": "renderGreeting",
+      "targetId": "src/App.vue:84:function"
+    },
+    {
+      "file": "src/greeter.ts",
+      "name": "Greeter",
+      "targetId": "src/greeter.ts:0:interface"
+    },
+    {
+      "file": "src/greeter.ts",
+      "name": "PoliteGreeter",
+      "targetId": "src/greeter.ts:61:class"
+    },
+    {
+      "file": "src/greeter.ts",
+      "name": "runGreeter",
+      "targetId": "src/greeter.ts:232:function"
+    },
+    {
+      "file": "src/legacy.cjs",
+      "name": "export=",
+      "targetId": "src/legacy.cjs:0:function"
+    }
+  ],
+  "diagnostics": [],
+  "limitations": [
+    "References describe source occurrences, not execution counts or reachability.",
+    "Public exports may have consumers outside the scanned root.",
+    "Reflection, framework conventions, mutable aliases and runtime dispatch may hide usages.",
+    "Default discovery omits dependency/build directories and does not follow symlinks.",
+    "Each source file is counted in one project context; configuration-dependent alternatives may differ.",
+    "Symbol IDs are snapshot-local and may change when source locations change."
+  ]
+}
