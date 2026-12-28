@@ -1,5 +1,17 @@
 # code-inventory
 
+## 0.12.0
+
+### Minor Changes
+
+- [#77](https://github.com/Huldoser/code-inventory/pull/77) [`4c560ee`](https://github.com/Huldoser/code-inventory/commit/4c560eea349baa27f11fc4b67244563ed5ea6274) - Export `isBlockingDiagnostic`, `blockingDiagnostics`, and `diagnosticCounts` from the package root so library consumers and CI integrations can classify scan-breaking diagnostics using the same rules as `--strict` and MCP `list_diagnostics`.
+
+- [#76](https://github.com/Huldoser/code-inventory/pull/76) [`ba8d5d5`](https://github.com/Huldoser/code-inventory/commit/ba8d5d598a650bef43da55591f714b72003b436b) - Add `validateEntries` option to `scaffoldConfig(rootDirectory, options?)` (matching `code-inventory init` and MCP `scaffold_config` unmatched-entry filtering), detect workspace-level `astro` and `vue` presets in `scaffoldConfig()`, and add monorepo fallback entry discovery for `--preset vue`.
+
+### Patch Changes
+
+- [#75](https://github.com/Huldoser/code-inventory/pull/75) [`ff2ee8c`](https://github.com/Huldoser/code-inventory/commit/ff2ee8c7fe4a720d4a6b212bb1d46fd56522d577) - Scope custom JS/declaration module resolvers per project with per-snapshot memoization and skip redundant signature lookups for purely external or unbound calls, speeding up scans without changing output.
+
 ## 0.11.0
 
 ### Minor Changes
